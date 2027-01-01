@@ -1,0 +1,12 @@
+{
+  "name": "beam-js-monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter @beam-js/runtime build",
+    "test": "pnpm --filter @beam-js/runtime test",
+    "demo:compile": "mix run examples/browser/demo.exs",
+    "demo:dev": "pnpm --filter @beam-js/browser-demo dev",
+    "demo:build": "pnpm --filter @beam-js/browser-demo build"
+  }
+}

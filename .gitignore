@@ -1,0 +1,14 @@
+# Elixir
+/_build/
+/deps/
+*.beam
+erl_crash.dump
+
+# Node / pnpm
+node_modules/
+dist/
+*.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+Thumbs.db
