@@ -75,7 +75,7 @@ export type BeamTerm =
   | BeamJsRef;
 
 // Interned atoms for O(1) identity checks
-const atomCache = new Map<string, BeamAtom>();
+const atomCache = /*#__PURE__*/ new Map<string, BeamAtom>();
 
 export function atom(name: string): BeamAtom {
   let a = atomCache.get(name);
@@ -86,17 +86,17 @@ export function atom(name: string): BeamAtom {
   return a;
 }
 
-export const ATOM_TRUE = atom("true");
-export const ATOM_FALSE = atom("false");
-export const ATOM_NIL = atom("nil");
-export const ATOM_OK = atom("ok");
-export const ATOM_ERROR = atom("error");
-export const ATOM_UNDEFINED = atom("undefined");
+export const ATOM_TRUE = /*#__PURE__*/ atom("true");
+export const ATOM_FALSE = /*#__PURE__*/ atom("false");
+export const ATOM_NIL = /*#__PURE__*/ atom("nil");
+export const ATOM_OK = /*#__PURE__*/ atom("ok");
+export const ATOM_ERROR = /*#__PURE__*/ atom("error");
+export const ATOM_UNDEFINED = /*#__PURE__*/ atom("undefined");
 
-export const NIL: BeamNil = Object.freeze({ tag: "nil" });
+export const NIL: BeamNil = /*#__PURE__*/ Object.freeze({ tag: "nil" });
 
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder("utf-8", { fatal: false });
+const textEncoder = /*#__PURE__*/ new TextEncoder();
+const textDecoder = /*#__PURE__*/ new TextDecoder("utf-8", { fatal: false });
 
 export function float(value: number): BeamFloat {
   return { tag: "float", value };

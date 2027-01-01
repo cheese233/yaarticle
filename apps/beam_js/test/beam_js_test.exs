@@ -17,13 +17,21 @@ defmodule BeamJSTest do
       end
 
     assert %{type: "Program", sourceType: "module", body: [import_node | _]} = ast
-    assert %{type: "ImportDeclaration", source: %{type: "Literal", value: "@beam-js/runtime"}} = import_node
+    assert %{
+             type: "ImportDeclaration",
+             source: %{type: "Literal", value: "@beam-js/runtime"},
+             specifiers: [%{type: "ImportSpecifier"} | _]
+           } = import_node
 
     json = BeamJS.to_json(ast)
     assert String.contains?(json, ~s("registerAll"))
     assert String.contains?(json, ~s("start"))
     assert String.contains?(json, ~s("Elixir.BeamJS.Kernel"))
     assert String.contains?(json, ~s("Elixir.BeamJS.TestMath"))
+    assert String.contains?(json, ~s("bif_erlang_add_2"))
+    # Unused Kernel functions and BIFs are eliminated by call-graph DCE
+    refute String.contains?(json, ~s("list_reverse/1"))
+    refute String.contains?(json, ~s("bif_lists_reverse_1"))
 
     # Ensure stock Elixir.Kernel and opt-in DOM/JS FFI are NOT included by default
     refute String.contains?(json, ~s("Elixir.Kernel"))

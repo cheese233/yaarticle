@@ -9,6 +9,7 @@ defmodule BeamJS.Phoenix.Components do
   attr :hook, :string, default: "BeamJS"
   attr :socket, :string, default: "/beam_js/socket"
   attr :topic, :string, default: "beam_js:eval"
+  attr :runtime_url, :string, default: nil
   attr :ast_json, :string, default: nil
   attr :class, :string, default: nil
   slot :inner_block
@@ -27,6 +28,7 @@ defmodule BeamJS.Phoenix.Components do
       phx-hook={@hook}
       data-beam-socket={@socket}
       data-beam-topic={@topic}
+      data-beam-runtime={@runtime_url}
     >
       <script :if={@ast_json} type="application/beam-ast+json">
         <%= Phoenix.HTML.raw(@ast_json) %>

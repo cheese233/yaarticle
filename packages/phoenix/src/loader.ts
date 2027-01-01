@@ -13,24 +13,121 @@ export interface LoadedBeamModule {
   start?: (vm?: BeamVM, args?: BeamTerm[]) => Promise<BeamTerm>;
 }
 
+function isResolvableEsmUrl(specifier: string): boolean {
+  return (
+    specifier.startsWith("http://") ||
+    specifier.startsWith("https://") ||
+    specifier.startsWith("file://") ||
+    specifier.startsWith("data:")
+  );
+}
+
+function hasResolvableImports(ast: ESTreeProgram): boolean {
+  const imports = ast.body.filter((n) => n.type === "ImportDeclaration");
+  if (imports.length === 0) return true;
+  return imports.every((n) => {
+    const src = (n.source as { value?: unknown } | undefined)?.value;
+    return typeof src === "string" && isResolvableEsmUrl(src);
+  });
+}
+
+async function importEsmSource(code: string): Promise<LoadedBeamModule> {
+  // Browser native ESM via Blob URL
+  if (
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function" &&
+    typeof window !== "undefined" &&
+    !(globalThis as any).process?.versions?.node
+  ) {
+    const blob = new Blob([code], { type: "text/javascript" });
+    const url = URL.createObjectURL(blob);
+    try {
+      return (await import(/* @vite-ignore */ url)) as LoadedBeamModule;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // Node / Vitest native ESM via data: URL
+  const NodeBuffer = (globalThis as any).Buffer;
+  const encoded = NodeBuffer
+    ? NodeBuffer.from(code, "utf8").toString("base64")
+    : btoa(unescape(encodeURIComponent(code)));
+  const dataUrl = `data:text/javascript;base64,${encoded}`;
+  return (await import(/* @vite-ignore */ dataUrl)) as LoadedBeamModule;
+}
+
 /**
- * Loads an ESTree Program AST directly into a live `BeamVM` in the browser
- * (or Node) using lightweight `astring` codegen — zero bundler or Blob URL needed.
+ * Loads an ESTree Program AST directly into a live `BeamVM`.
+ *
+ * When imports use an absolute URL (`http(s)://`, `file://`, `data:`) via
+ * `runtime_import`, this executes the AST verbatim as a **native ES module**
+ * (`Blob` + `import()` in browsers, `data:` ESM + `import()` in Node) — zero
+ * importmap required.
+ *
+ * If imports use a bare specifier (e.g. `"@beam-js/runtime"` without a URL),
+ * falls back to binding the local `@beam-js/runtime` namespace directly.
  */
-export function loadEstreeAst(
+export async function loadEstreeAst(
   vm: BeamVM,
   astOrJson: ESTreeProgram | string
-): LoadedBeamModule {
+): Promise<LoadedBeamModule> {
   const raw: ESTreeProgram =
     typeof astOrJson === "string" ? JSON.parse(astOrJson) : astOrJson;
 
+  if (hasResolvableImports(raw)) {
+    const code = generate(raw as Parameters<typeof generate>[0]);
+    const mod = await importEsmSource(code);
+    mod.registerAll(vm);
+    return mod;
+  }
+
+  // Bare-specifier fallback (e.g. embedded AST with "@beam-js/runtime")
   const transformedBody: Array<Record<string, unknown>> = [];
   const exportedNames: string[] = [];
 
   for (const node of raw.body) {
     if (node.type === "ImportDeclaration") {
+      const specifiers = (node.specifiers as Array<Record<string, any>>) ?? [];
+      for (const spec of specifiers) {
+        if (spec.type === "ImportSpecifier") {
+          const imported = spec.imported.name as string;
+          const local = spec.local.name as string;
+          transformedBody.push({
+            type: "VariableDeclaration",
+            kind: "const",
+            declarations: [
+              {
+                type: "VariableDeclarator",
+                id: { type: "Identifier", name: local },
+                init: {
+                  type: "MemberExpression",
+                  object: { type: "Identifier", name: "__beam_rt__" },
+                  property: { type: "Identifier", name: imported },
+                  computed: false,
+                  optional: false
+                }
+              }
+            ]
+          });
+        } else if (spec.type === "ImportNamespaceSpecifier") {
+          transformedBody.push({
+            type: "VariableDeclaration",
+            kind: "const",
+            declarations: [
+              {
+                type: "VariableDeclarator",
+                id: { type: "Identifier", name: spec.local.name },
+                init: { type: "Identifier", name: "__beam_rt__" }
+              }
+            ]
+          });
+        }
+      }
       continue;
     }
+
     if (node.type === "ExportNamedDeclaration" && node.declaration) {
       const decl = node.declaration as Record<string, unknown>;
       transformedBody.push(decl);
@@ -65,8 +162,8 @@ export function loadEstreeAst(
     body: transformedBody
   } as Parameters<typeof generate>[0]);
 
-  const factory = new Function("B", code) as (
-    B: typeof Runtime
+  const factory = new Function("__beam_rt__", code) as (
+    rt: typeof Runtime
   ) => LoadedBeamModule;
   const exportsObj = factory(Runtime);
   exportsObj.registerAll(vm);

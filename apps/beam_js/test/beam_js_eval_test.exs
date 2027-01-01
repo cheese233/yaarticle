@@ -10,10 +10,11 @@ defmodule BeamJSEvalTest do
 
     json = BeamJS.to_json(ast)
     assert String.contains?(json, ~s("__eval__/1"))
-    # Only the dynamic eval module is registered (Kernel is already loaded on the browser VM)
-    assert %{body: [_import, %{declaration: %{body: %{body: reg_stmts}}} | _]} = ast
-    # 1 registerModule call + 1 return vm
-    assert length(reg_stmts) == 2
+    assert String.contains?(json, ~s("bif_erlang_add_2"))
+    assert String.contains?(json, ~s("bif_erlang_mul_2"))
+    # Unused Kernel helpers and BIFs are pruned by DCE
+    refute String.contains?(json, ~s("list_reverse/1"))
+    refute String.contains?(json, ~s("bif_lists_reverse_1"))
   end
 
   test "returns syntax error tuple for invalid Elixir code" do

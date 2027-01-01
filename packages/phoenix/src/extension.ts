@@ -30,6 +30,8 @@ export interface PhoenixChannelLike {
 
 export interface PhoenixEvalExtensionOptions {
   channel: PhoenixChannelLike;
+  /** Absolute ESM URL for `@beam-js/runtime` (enables native Blob/ESM `import()` with zero importmap). */
+  runtimeImport?: string;
   aliases?: string[];
   timeoutMs?: number;
 }
@@ -93,7 +95,7 @@ function bindingMapToKeywordList(m: BeamTerm): BeamTerm {
 export function createPhoenixEvalExtension(
   options: PhoenixEvalExtensionOptions
 ): BeamExtension {
-  const { channel, aliases, timeoutMs } = options;
+  const { channel, runtimeImport, aliases, timeoutMs } = options;
 
   async function runEval(
     vm: BeamVM,
@@ -109,6 +111,9 @@ export function createPhoenixEvalExtension(
     const { map: bindingMap, vars } = keywordListToBindingMap(bindingListTerm);
 
     const payload: Record<string, unknown> = { code, vars };
+    if (runtimeImport) {
+      payload.runtime_import = runtimeImport;
+    }
     if (aliases && aliases.length > 0) {
       payload.aliases = aliases;
     }
@@ -118,7 +123,7 @@ export function createPhoenixEvalExtension(
       ast: ESTreeProgram;
     };
 
-    loadEstreeAst(vm, response.ast);
+    await loadEstreeAst(vm, response.ast);
 
     const evalTuple = await vm.call(proc, response.module, "__eval__", 1, [bindingMap]);
     if (!isTuple(evalTuple) || evalTuple.elements.length !== 2) {

@@ -39,6 +39,7 @@ defmodule BeamJS do
     {entry_fun, entry_arity} = Keyword.get(opts, :entry, {:main, 0})
     runtime_import = Keyword.get(opts, :runtime_import, "@beam-js/runtime")
     extra_modules = Keyword.get(opts, :extra_modules, [])
+    tree_shake = Keyword.get(opts, :tree_shake, true)
     format = Keyword.get(opts, :format, :ast)
 
     module_ast =
@@ -75,7 +76,8 @@ defmodule BeamJS do
       BeamJS.AOT.compile_modules(
         included_beams ++ compiled_user,
         runtime_import: runtime_import,
-        entry: {mod_name, entry_fun, entry_arity}
+        entry: {mod_name, entry_fun, entry_arity},
+        tree_shake: tree_shake
       )
 
     case format do

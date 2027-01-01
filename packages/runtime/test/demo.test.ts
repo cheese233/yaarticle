@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { buildAstWithEsbuild } from "@beam-js/bundler";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { createVM } from "../src/index.js";
+import { createMinimalVM } from "../src/index.js";
 
 const DEMO_DIR = resolve(import.meta.dirname, "../../../examples/browser");
 
@@ -30,7 +30,7 @@ describe("Browser Demo (examples/browser/index.html + src/app.ast.json -> esbuil
       });
 
       const app = await import(pathToFileURL(builtPath).href);
-      const vm = createVM();
+      const vm = createMinimalVM();
       await app.start(vm);
 
       const doc = dom.window.document;

@@ -17,6 +17,17 @@ defmodule BeamJS.ESTree do
     }
   end
 
+  def import_named(names, source) do
+    %{
+      type: "ImportDeclaration",
+      specifiers:
+        Enum.map(names, fn name ->
+          %{type: "ImportSpecifier", imported: id(name), local: id(name)}
+        end),
+      source: lit(source)
+    }
+  end
+
   def export_named(decl), do: %{type: "ExportNamedDeclaration", declaration: decl, specifiers: [], source: :null}
 
   def fn_decl(name, params, body_stmts, async \\ false) do

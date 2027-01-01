@@ -95,11 +95,24 @@ defmodule BeamJS.Eval do
       try do
         compiled = Code.compile_quoted(module_ast)
 
+        # Include candidate stdlib/alias modules so DCE bundles ONLY the exact
+        # Kernel/JS/DOM functions reachable from this eval expression!
+        candidate_mods =
+          ([BeamJS.Kernel] ++ aliases)
+          |> Enum.uniq()
+          |> Enum.flat_map(fn mod ->
+            case :code.get_object_code(mod) do
+              {^mod, bin, _} -> [{mod, bin}]
+              :error -> []
+            end
+          end)
+
         ast =
           BeamJS.AOT.compile_modules(
-            compiled,
+            candidate_mods ++ compiled,
             runtime_import: runtime_import,
-            entry: {mod_name, :__eval__, 1}
+            entry: {mod_name, :__eval__, 1},
+            tree_shake: true
           )
 
         {:ok, %{module: Atom.to_string(mod_name), ast: ast}}

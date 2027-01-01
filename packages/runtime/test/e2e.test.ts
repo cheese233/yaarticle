@@ -6,7 +6,14 @@ import { pathToFileURL } from "node:url";
 import { buildAstWithEsbuild } from "@beam-js/bundler";
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { binaryToString, createVM, eqExact, list, tuple, atom } from "../src/index.js";
+import {
+  binaryToString,
+  createMinimalVM,
+  eqExact,
+  list,
+  tuple,
+  atom
+} from "../src/index.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const RUNTIME_ENTRY = pathToFileURL(
@@ -95,7 +102,7 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E"
     );
 
     const mod = await import(modUrl);
-    const res = await mod.start(createVM());
+    const res = await mod.start(createMinimalVM());
     expect(
       eqExact(
         res,
@@ -149,7 +156,7 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E"
     );
 
     const mod = await import(modUrl);
-    const res = await mod.start(createVM());
+    const res = await mod.start(createMinimalVM());
     expect(eqExact(res, tuple(42, atom("timeout_ok")))).toBe(true);
   });
 
@@ -191,7 +198,7 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E"
       );
 
       const mod = await import(modUrl);
-      const vm = createVM();
+      const vm = createMinimalVM();
       const actorPid = await mod.start(vm);
 
       const btn = dom.window.document.getElementById("inc")!;
@@ -217,5 +224,39 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E"
       (globalThis as any).window = prevWindow;
       (globalThis as any).document = prevDocument;
     }
+  });
+
+  it("tree-shakes unused BIFs and runtime helpers when bundled by esbuild", async () => {
+    const scriptPath = join(tempDir, "TreeShake.exs");
+    const astPath = join(tempDir, "TreeShake.ast.json");
+    const runtimeDistPath = resolve(import.meta.dirname, "../dist/index.js");
+
+    const script = `
+require BeamJS
+ast_json = BeamJS.compile module: BeamJS.E2E.TreeShake, entry: {:main, 0}, runtime_import: ${JSON.stringify(runtimeDistPath)}, format: :json do
+  def main(), do: 20 + 22
+end
+File.write!(${JSON.stringify(astPath)}, ast_json)
+`;
+    writeFileSync(scriptPath, script, "utf8");
+    execFileSync("mix", ["run", scriptPath], {
+      cwd: REPO_ROOT,
+      shell: true,
+      stdio: "pipe"
+    });
+
+    const bundledJs = await buildAstWithEsbuild(astPath, {
+      bundle: true,
+      format: "esm",
+      platform: "neutral"
+    });
+
+    // Only the used add/2 BIF is included; unused BIFs and monolithic registrars are shaken out!
+    expect(bundledJs).toContain("bif_erlang_add_2");
+    expect(bundledJs).not.toContain("bif_lists_reverse_1");
+    expect(bundledJs).not.toContain("bif_maps_merge_2");
+    expect(bundledJs).not.toContain("bif_beam_js_ffi_add_event_listener_4");
+    expect(bundledJs).not.toContain("registerCoreBifs");
+    expect(bundledJs).not.toContain("registerJsFfi");
   });
 });

@@ -2,10 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   BeamExtension,
   atom,
-  binaryFromString,
+  createMinimalVM,
   createVM,
   eqExact,
   list,
@@ -22,16 +23,24 @@ import {
 } from "../src/index.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
+const RUNTIME_URL = pathToFileURL(
+  resolve(import.meta.dirname, "../../runtime/dist/index.js")
+).href;
 
 let tempDir: string;
 
-function runElixirRemoteEval(code: string, vars: string[], aliases: string[] = []): any {
+function runElixirRemoteEval(
+  code: string,
+  vars: string[],
+  aliases: string[] = [],
+  runtimeImport = "@beam-js/runtime"
+): any {
   const scriptPath = join(tempDir, `eval_${Math.random().toString(36).slice(2)}.exs`);
   const outPath = join(tempDir, `eval_${Math.random().toString(36).slice(2)}.json`);
   const aliasesCode = aliases.length > 0 ? `[${aliases.join(", ")}]` : "[]";
 
   const script = `
-case BeamJS.Eval.compile_string(${JSON.stringify(code)}, vars: ${JSON.stringify(vars)}, aliases: ${aliasesCode}) do
+case BeamJS.Eval.compile_string(${JSON.stringify(code)}, vars: ${JSON.stringify(vars)}, aliases: ${aliasesCode}, runtime_import: ${JSON.stringify(runtimeImport)}) do
   {:ok, %{module: mod, ast: ast}} ->
     json = ~s({"ok":true,"module":) <> BeamJS.to_json(mod) <> ~s(,"ast":) <> BeamJS.to_json(ast) <> "}"
     File.write!(${JSON.stringify(outPath)}, json)
@@ -89,7 +98,8 @@ function createLocalPhoenixChannelBridge(): PhoenixChannelLike {
         const res = runElixirRemoteEval(
           payload.code as string,
           (payload.vars as string[]) ?? [],
-          (payload.aliases as string[]) ?? []
+          (payload.aliases as string[]) ?? [],
+          (payload.runtime_import as string) ?? "@beam-js/runtime"
         );
         if (res.ok) {
           handlers.ok?.({ module: res.module, ast: res.ast });
@@ -151,11 +161,17 @@ describe("@beam-js/runtime BIF extensions & @beam-js/phoenix remote Code.eval_st
     );
 
     const channel = createLocalPhoenixChannelBridge();
-    const vm = createVM({
-      extensions: [createPhoenixEvalExtension({ channel })]
+    // Use createMinimalVM() + native ESM runtimeImport URL (zero importmap, zero pre-registered BIFs!)
+    const vm = createMinimalVM({
+      extensions: [
+        createPhoenixEvalExtension({
+          channel,
+          runtimeImport: RUNTIME_URL
+        })
+      ]
     });
 
-    const loaded = loadEstreeAst(vm, appAstJson);
+    const loaded = await loadEstreeAst(vm, appAstJson);
     const res = await loaded.start!(vm);
 
     expect(
