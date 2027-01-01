@@ -17,6 +17,12 @@ defmodule BeamJSEvalTest do
     refute String.contains?(json, ~s("bif_lists_reverse_1"))
   end
 
+  test "supports Kernel.inspect/1 inside remote eval_string" do
+    assert {:ok, %{ast: ast}} = BeamJS.Eval.compile_string("inspect({:ok, [1, 2]})")
+    json = BeamJS.to_json(ast)
+    assert String.contains?(json, ~s("inspect/1"))
+  end
+
   test "returns syntax error tuple for invalid Elixir code" do
     assert {:error, msg} = BeamJS.Eval.compile_string("a = (1 +")
     assert msg =~ "syntax error"

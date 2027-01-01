@@ -182,6 +182,64 @@ defmodule BeamJS.Kernel do
     end
   end
 
+  Kernel.def inspect(nil), do: "nil"
+  Kernel.def inspect(true), do: "true"
+  Kernel.def inspect(false), do: "false"
+
+  Kernel.def inspect(term) do
+    cond do
+      :erlang.is_integer(term) ->
+        :erlang.integer_to_binary(term)
+
+      :erlang.is_float(term) ->
+        :erlang.float_to_binary(term)
+
+      :erlang.is_atom(term) ->
+        <<":", :erlang.atom_to_binary(term, :utf8)::binary>>
+
+      :erlang.is_binary(term) ->
+        <<"\"", term::binary, "\"">>
+
+      :erlang.is_list(term) ->
+        <<"[", inspect_join(term, "")::binary, "]">>
+
+      :erlang.is_tuple(term) ->
+        <<"{", inspect_join(:erlang.tuple_to_list(term), "")::binary, "}">>
+
+      :erlang.is_map(term) ->
+        <<"%{", inspect_map_pairs(:maps.to_list(term), "")::binary, "}">>
+
+      :erlang.is_pid(term) ->
+        "#PID<...>"
+
+      :erlang.is_function(term) ->
+        "#Function<...>"
+
+      true ->
+        "#Term<...>"
+    end
+  end
+
+  Kernel.defp(inspect_join([], acc), do: acc)
+
+  Kernel.defp inspect_join([h | t], "") do
+    inspect_join(t, inspect(h))
+  end
+
+  Kernel.defp inspect_join([h | t], acc) do
+    inspect_join(t, <<acc::binary, ", ", inspect(h)::binary>>)
+  end
+
+  Kernel.defp(inspect_map_pairs([], acc), do: acc)
+
+  Kernel.defp inspect_map_pairs([{k, v} | t], "") do
+    inspect_map_pairs(t, <<inspect(k)::binary, " => ", inspect(v)::binary>>)
+  end
+
+  Kernel.defp inspect_map_pairs([{k, v} | t], acc) do
+    inspect_map_pairs(t, <<acc::binary, ", ", inspect(k)::binary, " => ", inspect(v)::binary>>)
+  end
+
   # Processes
   Kernel.def(self(), do: :erlang.self())
   Kernel.def(make_ref(), do: :erlang.make_ref())
