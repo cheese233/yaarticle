@@ -1,37 +1,47 @@
-# Article Monorepo — BeamJS + Phoenix
+# YaArticle — Full-Stack Phoenix LiveView + BeamJS Blog & CMS
 
-A Mix Umbrella + pnpm workspace full-stack Elixir/Phoenix monorepo:
+A Mix Umbrella + pnpm workspace monorepo powering **YaArticle**, a personal blog & interactive CMS built with **zero hand-written application JS**: all client UI logic is written in Elixir, compiled via `BeamJS` to ESTree AST, and executed inside a tree-shakeable browser BEAM VM.
 
-## Elixir Umbrella Apps (`apps/`)
+## Architecture
 
-- **`apps/article`**: Full-stack Phoenix application (Bandit + `BeamJS.Phoenix.Socket` + `ArticleWeb.PageController` + `ArticleWeb.BeamApp`) running 4 concurrent Elixir actors in the browser:
-  1. **Interactive Elixir REPL** (`Code.eval_string/2` compiled remotely over Phoenix Channel with persistent bindings and DOM access)
-  2. **Counter Actor**
-  3. **Todo Actor**
-  4. **250ms `receive ... after` Ticker Actor**
-- **`apps/beam_js`**: Pure Elixir `.beam -> ESTree JS AST` AOT compiler (`BeamJS.ESTree`, `BeamJS.AOT` with call-graph DCE & named imports), isolated `BeamJS.Kernel` subset, opt-in `BeamJS.JS`/`BeamJS.DOM`, and `BeamJS.Eval.compile_string/2`.
-- **`apps/beam_js_phoenix`**: Phoenix integration library (`BeamJS.Phoenix.Channel`, `BeamJS.Phoenix.Socket`, `BeamJS.Phoenix.Components`).
+### Elixir Umbrella Apps (`apps/`)
 
-## JavaScript Packages (`packages/`)
+- **`apps/article`** (YaArticle Blog & CMS):
+  - **Hybrid LiveView + BeamJS**: Phoenix LiveView soft navigation (`BlogLive.Index`, `BlogLive.Show`, `AdminLive.Index`, `AdminLive.Editor`) combined with declarative `BeamJS.Phoenix.Component` islands (`LikeButton`, `ElixirRepl`, `ThemeToggle`, `ArticleEnhancer`).
+  - **Storage & Caching**: `Article.Store` behaviour with `Article.Store.CouchDB` (Erlang `:httpc`, attachments, MVCC `_rev`) and zero-container `Article.Store.Memory` (ETS fallback) + `Article.Cache` (ETS read cache with PubSub invalidation).
+  - **AST-Safe Markdown + HEEx**: `Article.Cells` + `Article.Markdown` (`EarmarkParser` + `Makeup` Elixir highlighting + TOC extraction) safely expands `<.callout>`, `<.like_button>`, and `<.elixir_repl>` while never scanning fenced code blocks.
+  - **Livebook-Style WYSIWYG Editor**: `/admin` CMS with session password auth (`ADMIN_PASSWORD`, dev default `admin`), cell-based inline editing & preview, Raw Markdown toggle, and LiveView image uploads to CouchDB attachments (`/media/:slug/:filename`).
+  - **Design System**: Tokamak 4-layer materials (`mat-pastel`, `mat-frost`, `mat-well`, `mat-veil`) + Fluent Design 2 geometry + Material 3 Expressive Light/Dark & 3 accents (`violet`/`teal`/`amber`), styled with dual-stage **UnoCSS** (build-time `@unocss/cli` + runtime `@unocss/runtime` sharing `uno.shared.ts`).
+  - **SEO**: Dynamic `<title>`, `<meta description>`, OpenGraph, JSON-LD `BlogPosting`, `/rss.xml`, `/sitemap.xml`, and `/robots.txt`.
+- **`apps/beam_js`**: Pure Elixir `.beam -> ESTree JS AST` AOT compiler (`BeamJS.AOT` with `try/catch`, OTP 29 bit-level binary matching, ESTree `loc` source tracking, call-graph DCE & named imports), `BeamJS.Kernel` subset, opt-in `BeamJS.JS`/`BeamJS.DOM` (including `bind_island/2`, `patch_slots/2`, `cleanup/1`), and `BeamJS.Eval.compile_string/2`.
+- **`apps/beam_js_phoenix`**: Unified `BeamJS.Phoenix.Component` (`defserver` RPC split with optional `auth: :admin` & error/stacktrace passthrough + `defclient` LiveView-style `handle_event/3` & slot diffing), `<.beam_island>` SSR component, `BeamJS.Phoenix.Channel`, and `BeamJS.Phoenix.Socket`.
 
-- **`packages/runtime` (`@beam-js/runtime`)**: Tree-shakeable pure JS/TS BEAM VM (`sideEffects: false`, individual named BIF exports, Promise cooperative scheduler, tail-call trampoline, and `BeamVM` BIF extension API).
+### JavaScript Packages (`packages/`)
+
+- **`packages/runtime` (`@beam-js/runtime`)**: Tree-shakeable pure JS/TS BEAM VM (`sideEffects: false`, individual named `bif_*` exports, Promise cooperative scheduler, tail-call trampoline, bit-level `BsMatchState`, and `BeamVM` BIF extension API).
 - **`packages/bundler` (`@beam-js/bundler`)**: ESTree `.ast.json` -> JS bundler plugins for **esbuild** and **Rollup / Vite**.
-- **`packages/phoenix` (`@beam-js/phoenix`)**: Native ESM `Blob`/URL AST loader (`loadEstreeAst`), `Elixir.Code.eval_string/1,2` BIF extension (`createPhoenixEvalExtension`), and Phoenix LiveView Hook (`createBeamJSHook`).
+- **`packages/phoenix` (`@beam-js/phoenix`)**: Inline VLQ SourceMap v3 emitter (`SimpleSourceMap`), native ESM `Blob`/URL AST loader (`loadEstreeAst`), `Elixir.Code.eval_string/1,2` & `:beam_js_server.call/3` extensions, and `createBeamJSIslandHook` (`phx-hook="BeamJSIsland"` with shared singleton VM + unmount cleanup).
 
 ## Quick Start
 
 ```bash
-# Install dependencies
+# 1. Install dependencies
 pnpm install
 mix deps.get
 
-# Build all JS packages and apps/article/priv/static/assets/{main.js,beam-js-runtime.js}
+# 2. (Optional) Start CouchDB 3 for persistent storage
+docker compose up -d
+# Set ARTICLE_STORE=couchdb COUCHDB_URL=http://admin:admin@localhost:5984/yaarticle
+
+# 3. Build all JS packages & UnoCSS assets
 pnpm build
 
-# Run all Elixir (Umbrella ExUnit + Phoenix ChannelTest/LiveViewTest) & Vitest suites
+# 4. Run all Elixir (ExUnit + LiveViewTest + ChannelTest) & Vitest suites
+mix compile --warnings-as-errors
 mix test
 pnpm test
 
-# Start the Phoenix app at http://localhost:4000/
+# 5. Start the Phoenix server at http://localhost:4000/
+#    Admin CMS: http://localhost:4000/admin (default dev password: admin)
 mix phx.server
 ```

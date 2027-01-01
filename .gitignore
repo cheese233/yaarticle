@@ -8,6 +8,7 @@ erl_crash.dump
 node_modules/
 dist/
 *.tsbuildinfo
+apps/article/priv/static/assets/uno.generated.css
 
 # OS / Editor
 .DS_Store

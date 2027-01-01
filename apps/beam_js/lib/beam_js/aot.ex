@@ -15,6 +15,11 @@ defmodule BeamJS.AOT do
                      "atom",
                      "beamMap",
                      "binary",
+                     "binaryFromString",
+                     "bsMatchEq",
+                     "bsMatchString",
+                     "bsReadInt",
+                     "bsStartMatch",
                      "compareTerm",
                      "cons",
                      "createVM",
@@ -45,7 +50,7 @@ defmodule BeamJS.AOT do
                      "tuple"
                    ])
 
-  @bif_modules MapSet.new([:erlang, :maps, :lists, :binary, :beam_js_ffi])
+  @bif_modules MapSet.new([:erlang, :maps, :lists, :binary, :string, :beam_js_ffi])
 
   @bif_name_map %{
     "+" => "add",
@@ -346,11 +351,22 @@ defmodule BeamJS.AOT do
   defp compile_function(mod_name, fun_name, arity, entry_label, insns) do
     key = "#{fun_name}/#{arity}"
     blocks = split_into_label_blocks(insns)
+    has_try = has_try_insns?(insns)
 
     cases =
       Enum.map(blocks, fn {label, block_insns} ->
-        stmts =
-          Enum.flat_map(block_insns, &emit_insn(&1, mod_name, fun_name, arity))
+        {stmts, _loc} =
+          Enum.reduce(block_insns, {[], nil}, fn
+            {:line, line_info}, {acc, cur_loc} ->
+              {acc, parse_line_loc(line_info) || cur_loc}
+
+            insn, {acc, cur_loc} ->
+              emitted =
+                emit_insn(insn, mod_name, fun_name, arity)
+                |> Enum.map(&attach_loc(&1, cur_loc))
+
+              {acc ++ emitted, cur_loc}
+          end)
 
         E.switch_case(E.lit(label), stmts)
       end)
@@ -368,21 +384,91 @@ defmodule BeamJS.AOT do
         )
       ])
 
-    fn_expr =
-      E.arrow_fn(
-        [E.id("vm"), E.id("proc"), E.id("args")],
+    switch_node = E.switch_stmt(E.id("pc"), cases ++ [default_case])
+
+    loop_body =
+      if has_try do
+        catch_handler = [
+          E.if_stmt(
+            E.binary(">", E.member(E.id("_cs"), "length"), E.lit(0)),
+            [
+              E.expr_stmt(E.assign(E.id("pc"), E.call(E.member(E.id("_cs"), "pop"), []))),
+              E.expr_stmt(E.assign(x_reg(0), rt_call("atom", [E.lit("error")]))),
+              E.expr_stmt(
+                E.assign(
+                  x_reg(1),
+                  E.conditional(
+                    E.binary("instanceof", E.id("_err"), rt_id("BeamError")),
+                    E.member(E.id("_err"), "reason"),
+                    rt_call("binaryFromString", [
+                      E.call(E.id("String"), [
+                        E.logical("||", E.member(E.id("_err"), "message"), E.id("_err"))
+                      ])
+                    ])
+                  )
+                )
+              ),
+              E.expr_stmt(E.assign(x_reg(2), E.id("_err"))),
+              E.continue_stmt()
+            ]
+          ),
+          E.throw_stmt(E.id("_err"))
+        ]
+
         [
-          E.var_decl("const", "x", E.array([E.spread(E.id("args"))])),
-          E.var_decl("const", "y", E.array([])),
-          E.var_decl("const", "fr", E.array([])),
-          E.var_decl("let", "pc", E.lit(entry_label)),
-          E.while_stmt(E.lit(true), [E.switch_stmt(E.id("pc"), cases ++ [default_case])])
-        ],
-        true
-      )
+          %{
+            type: "TryStatement",
+            block: E.block([switch_node]),
+            handler: %{
+              type: "CatchClause",
+              param: E.id("_err"),
+              body: E.block(catch_handler)
+            },
+            finalizer: :null
+          }
+        ]
+      else
+        [switch_node]
+      end
+
+    fn_stmts =
+      [
+        E.var_decl("const", "x", E.array([E.spread(E.id("args"))])),
+        E.var_decl("const", "y", E.array([])),
+        E.var_decl("const", "fr", E.array([])),
+        E.var_decl("let", "pc", E.lit(entry_label))
+      ] ++
+        if(has_try, do: [E.var_decl("const", "_cs", E.array([]))], else: []) ++
+        [E.while_stmt(E.lit(true), loop_body)]
+
+    fn_expr = E.arrow_fn([E.id("vm"), E.id("proc"), E.id("args")], fn_stmts, true)
 
     E.prop(E.lit(key), fn_expr)
   end
+
+  defp has_try_insns?(insns) do
+    Enum.any?(insns, fn
+      {:try, _, _} -> true
+      {:catch, _, _} -> true
+      _ -> false
+    end)
+  end
+
+  defp parse_line_loc(info) when is_list(info) do
+    Enum.find_value(info, fn
+      {:location, file, line} when is_integer(line) and line > 0 ->
+        file_str = if is_list(file), do: List.to_string(file), else: to_string(file)
+        %{source: file_str, start: %{line: line, column: 0}}
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp parse_line_loc(_), do: nil
+
+  defp attach_loc(node, nil), do: node
+  defp attach_loc(node, loc) when is_map(node), do: Map.put(node, :loc, loc)
 
   defp split_into_label_blocks(insns) do
     {blocks, cur_label, cur_insns} =
@@ -409,7 +495,6 @@ defmodule BeamJS.AOT do
 
   # ---- Instruction emitter (returns list of ESTree statements) ----
 
-  defp emit_insn({:line, _}, _, _, _), do: []
   defp emit_insn({:test_heap, _, _}, _, _, _), do: []
   defp emit_insn(:fclearerror, _, _, _), do: []
   defp emit_insn({:fcheckerror, _}, _, _, _), do: []
@@ -877,6 +962,52 @@ defmodule BeamJS.AOT do
     [E.expr_stmt(E.call(E.member(E.id("proc"), "resetScan"), []))]
   end
 
+  # ---- Binary pattern matching (OTP 29 bs_start_match3/4, bs_match, bs_test_tail2) ----
+
+  defp emit_insn({:test, :bs_start_match3, {:f, fail}, _live, [src], dst}, _, _, _) do
+    [
+      E.block([
+        E.var_decl("const", "_bs", rt_call("bsStartMatch", [emit_val(src)])),
+        E.if_stmt(E.binary("===", E.id("_bs"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bs")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:test, :bs_start_match4, {:f, fail}, _live, src, dst}, _, _, _) do
+    [
+      E.block([
+        E.var_decl("const", "_bs", rt_call("bsStartMatch", [emit_val(src)])),
+        E.if_stmt(E.binary("===", E.id("_bs"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bs")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:test, :bs_start_match4, {:atom, _}, _live, src, dst}, _, _, _) do
+    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("bsStartMatch", [emit_val(src)])))]
+  end
+
+  defp emit_insn({:bs_match, {:f, fail}, ctx_reg, {:commands, cmds}}, _, _, _) do
+    ctx = emit_val(ctx_reg)
+    Enum.flat_map(cmds, &emit_bs_match_cmd(&1, ctx, fail))
+  end
+
+  defp emit_insn({:bs_get_position, ctx_reg, dst, _live}, _, _, _) do
+    [E.expr_stmt(E.assign(emit_dst(dst), E.member(emit_val(ctx_reg), "bitPos")))]
+  end
+
+  defp emit_insn({:bs_set_position, ctx_reg, pos_reg}, _, _, _) do
+    [E.expr_stmt(E.assign(E.member(emit_val(ctx_reg), "bitPos"), emit_val(pos_reg)))]
+  end
+
+  defp emit_insn({:bs_get_tail, ctx_reg, dst, _live}, _, _, _) do
+    ctx = emit_val(ctx_reg)
+    byte_pos = E.binary(">>", E.member(ctx, "bitPos"), E.lit(3))
+    slice = E.call(E.member(E.member(ctx, "bytes"), "slice"), [byte_pos])
+    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("binary", [slice])))]
+  end
+
   # ---- Binary construction (OTP 29 bs_create_bin) ----
 
   defp emit_insn({:bs_create_bin, {:f, fail}, _heap, _live, _unit, dst, {:list, segs}}, _, _, _) do
@@ -888,6 +1019,45 @@ defmodule BeamJS.AOT do
     else
       [E.try_stmt([assign_stmt], jump_to(fail))]
     end
+  end
+
+  # ---- Try / Catch ----
+
+  defp emit_insn({:try, reg, {:f, handler_lbl}}, _, _, _) do
+    [
+      E.expr_stmt(E.assign(emit_dst(reg), E.lit(handler_lbl))),
+      E.expr_stmt(E.call(E.member(E.id("_cs"), "push"), [E.lit(handler_lbl)]))
+    ]
+  end
+
+  defp emit_insn({:try_end, _reg}, _, _, _) do
+    [E.expr_stmt(E.call(E.member(E.id("_cs"), "pop"), []))]
+  end
+
+  defp emit_insn({:try_case, _reg}, _, _, _), do: []
+
+  defp emit_insn({:try_case_end, val}, _, _, _) do
+    v = emit_val(val)
+
+    [
+      E.throw_stmt(
+        E.new_expr(rt_id("BeamError"), [
+          rt_call("tuple", [rt_call("atom", [E.lit("try_clause")]), v]),
+          E.binary("+", E.lit("try_clause: "), rt_call("formatTerm", [v]))
+        ])
+      )
+    ]
+  end
+
+  defp emit_insn({:catch, reg, {:f, handler_lbl}}, _, _, _) do
+    [
+      E.expr_stmt(E.assign(emit_dst(reg), E.lit(handler_lbl))),
+      E.expr_stmt(E.call(E.member(E.id("_cs"), "push"), [E.lit(handler_lbl)]))
+    ]
+  end
+
+  defp emit_insn({:catch_end, _reg}, _, _, _) do
+    [E.expr_stmt(E.call(E.member(E.id("_cs"), "pop"), []))]
   end
 
   # ---- Error instructions ----
@@ -1038,8 +1208,83 @@ defmodule BeamJS.AOT do
     end)
   end
 
+  defp emit_test_cond(:bs_test_tail2, [ctx_reg, bits]) do
+    ctx = emit_val(ctx_reg)
+
+    rem_bits =
+      E.binary(
+        "-",
+        E.binary("*", E.member(E.member(ctx, "bytes"), "length"), E.lit(8)),
+        E.member(ctx, "bitPos")
+      )
+
+    E.binary("===", rem_bits, E.lit(bits))
+  end
+
+  defp emit_test_cond(:bs_match_string, [ctx_reg, _bits, {:string, str}]) do
+    str_bin = if is_list(str), do: List.to_string(str), else: str
+    rt_call("bsMatchString", [emit_val(ctx_reg), E.lit(str_bin)])
+  end
+
   defp emit_test_cond(pred, args) do
     raise "Unsupported BEAM test predicate #{inspect(pred)} with args #{inspect(args)}"
+  end
+
+  defp emit_bs_match_cmd({:ensure_at_least, bits, _unit}, ctx, fail) do
+    rem_bits =
+      E.binary(
+        "-",
+        E.binary("*", E.member(E.member(ctx, "bytes"), "length"), E.lit(8)),
+        E.member(ctx, "bitPos")
+      )
+
+    [E.if_stmt(E.binary("<", rem_bits, E.lit(bits)), jump_to(fail))]
+  end
+
+  defp emit_bs_match_cmd({:ensure_exactly, bits}, ctx, fail) do
+    rem_bits =
+      E.binary(
+        "-",
+        E.binary("*", E.member(E.member(ctx, "bytes"), "length"), E.lit(8)),
+        E.member(ctx, "bitPos")
+      )
+
+    [E.if_stmt(E.binary("!==", rem_bits, E.lit(bits)), jump_to(fail))]
+  end
+
+  defp emit_bs_match_cmd({:integer, _live, _flags, bits, unit, dst}, ctx, fail) do
+    total_bits = bits * unit
+
+    [
+      E.block([
+        E.var_decl("const", "_bi", rt_call("bsReadInt", [ctx, E.lit(total_bits)])),
+        E.if_stmt(E.binary("===", E.id("_bi"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bi")))
+      ])
+    ]
+  end
+
+  defp emit_bs_match_cmd({op, _live, bits, expected}, ctx, fail) when op in [:==, :"=:="] do
+    [
+      E.if_stmt(
+        E.unary("!", rt_call("bsMatchEq", [ctx, E.lit(bits), E.lit(expected)])),
+        jump_to(fail)
+      )
+    ]
+  end
+
+  defp emit_bs_match_cmd({:skip, bits}, ctx, _fail) do
+    [E.expr_stmt(E.assign(E.member(ctx, "bitPos"), E.binary("+", E.member(ctx, "bitPos"), E.lit(bits))))]
+  end
+
+  defp emit_bs_match_cmd({:get_tail, _live, _unit, dst}, ctx, _fail) do
+    byte_pos = E.binary(">>", E.member(ctx, "bitPos"), E.lit(3))
+    slice = E.call(E.member(E.member(ctx, "bytes"), "slice"), [byte_pos])
+    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("binary", [slice])))]
+  end
+
+  defp emit_bs_match_cmd(other, _ctx, _fail) do
+    raise "Unsupported bs_match command: #{inspect(other)}"
   end
 
   defp parse_bs_segments([]), do: []

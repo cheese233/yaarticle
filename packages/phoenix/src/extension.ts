@@ -7,13 +7,16 @@ import {
   NIL,
   atom,
   beamMap,
+  binaryFromString,
   binaryToString,
+  fromJs,
   isAtom,
   isBinary,
   isMap,
   isTuple,
   list,
   listToArray,
+  toJs,
   tuple
 } from "@beam-js/runtime";
 import { ESTreeProgram, loadEstreeAst } from "./loader.js";
@@ -142,6 +145,49 @@ export function createPhoenixEvalExtension(
           runEval(vmInst, proc, codeTerm, NIL),
         "eval_string/2": (vmInst, proc, [codeTerm, bindingTerm]) =>
           runEval(vmInst, proc, codeTerm, bindingTerm)
+      });
+
+      // Server Action RPC BIF (`defserver` in BeamJS.Phoenix.Component)
+      vm.registerBifs("beam_js_server", {
+        "call/3": async (_vmInst, _proc, [modTerm, actionTerm, argsList]) => {
+          const mod = isBinary(modTerm) ? binaryToString(modTerm) : String(toJs(modTerm));
+          const action = isBinary(actionTerm)
+            ? binaryToString(actionTerm)
+            : String(toJs(actionTerm));
+          const jsArgs = listToArray(argsList).map(toJs);
+
+          return new Promise<BeamTerm>((resolve) => {
+            const push = channel.push(
+              "server_action",
+              { module: mod, action, args: jsArgs },
+              timeoutMs
+            );
+            push
+              .receive("ok", (resp) => {
+                resolve(tuple(atom("ok"), fromJs(resp?.result)));
+              })
+              .receive("error", (resp) => {
+                const msg =
+                  typeof resp?.message === "string"
+                    ? resp.message
+                    : typeof resp?.reason === "string"
+                      ? resp.reason
+                      : "Server action failed";
+                // Passthrough server Elixir error & stacktrace to browser DevTools console
+                const header = `[BeamJS ServerAction Error] ${mod}.${action}: ${msg}`;
+                if (typeof resp?.stacktrace === "string" && resp.stacktrace.length > 0) {
+                  console.error(`${header}\n${resp.stacktrace}`);
+                } else {
+                  console.error(header);
+                }
+                resolve(tuple(atom("error"), binaryFromString(msg)));
+              })
+              .receive("timeout", () => {
+                console.error(`[BeamJS ServerAction Timeout] ${mod}.${action}`);
+                resolve(tuple(atom("error"), binaryFromString("timeout")));
+              });
+          });
+        }
       });
     }
   };

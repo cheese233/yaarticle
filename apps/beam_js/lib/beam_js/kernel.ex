@@ -247,13 +247,65 @@ defmodule BeamJS.Kernel do
   Kernel.def(spawn(mod, fun, args), do: :erlang.spawn(mod, fun, args))
   Kernel.def(send(pid, msg), do: :erlang.send(pid, msg))
 
-  # Minimal list/map helpers written in pure Elixir on our subset
+  # Minimal list/map/string helpers written in pure Elixir on our subset
   Kernel.def(map_get(map, key, default), do: :maps.get(key, map, default))
   Kernel.def(map_put(map, key, value), do: :maps.put(key, value, map))
   Kernel.def(map_delete(map, key), do: :maps.remove(key, map))
+  Kernel.def(map_has_key?(map, key), do: :maps.is_key(key, map))
+  Kernel.def(map_merge(m1, m2), do: :maps.merge(m1, m2))
+  Kernel.def(map_keys(map), do: :maps.keys(map))
 
   Kernel.def(list_map(list, fun), do: :lists.map(fun, list))
   Kernel.def(list_filter(list, fun), do: :lists.filter(fun, list))
   Kernel.def(list_reverse(list), do: :lists.reverse(list))
   Kernel.def(list_foldl(list, acc, fun), do: :lists.foldl(fun, acc, list))
+
+  Kernel.def(list_each([], _fun), do: :ok)
+
+  Kernel.def list_each([h | t], fun) do
+    fun.(h)
+    list_each(t, fun)
+  end
+
+  Kernel.def(list_find([], _fun), do: nil)
+
+  Kernel.def list_find([h | t], fun) do
+    case fun.(h) do
+      true -> h
+      _ -> list_find(t, fun)
+    end
+  end
+
+  Kernel.def(list_any?([], _fun), do: false)
+
+  Kernel.def list_any?([h | t], fun) do
+    case fun.(h) do
+      true -> true
+      _ -> list_any?(t, fun)
+    end
+  end
+
+  Kernel.def(list_at([], _idx), do: nil)
+  Kernel.def(list_at([h | _t], 0), do: h)
+  Kernel.def(list_at([_h | t], idx), do: list_at(t, :erlang.-(idx, 1)))
+
+  Kernel.def(str_trim(s), do: :string.trim(s))
+  Kernel.def(str_downcase(s), do: :string.lowercase(s))
+
+  Kernel.def str_contains?(s, pat) do
+    case :string.find(s, pat) do
+      :nomatch -> false
+      _ -> true
+    end
+  end
+
+  Kernel.def(str_split(s, sep), do: :binary.split(s, sep, [:global]))
+  Kernel.def(str_replace(s, pat, rep), do: :binary.replace(s, pat, rep, [:global]))
+
+  Kernel.def(str_join([], _sep), do: "")
+  Kernel.def(str_join([h], _sep), do: to_string(h))
+
+  Kernel.def str_join([h | t], sep) do
+    <<to_string(h)::binary, sep::binary, str_join(t, sep)::binary>>
+  end
 end

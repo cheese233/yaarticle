@@ -7,6 +7,8 @@ defmodule Article.Application do
   def start(_type, _args) do
     children = [
       {Phoenix.PubSub, name: Article.PubSub},
+      Article.Cache,
+      Article.Store.Memory,
       ArticleWeb.Endpoint
     ]
 

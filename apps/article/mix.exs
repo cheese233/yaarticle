@@ -29,7 +29,10 @@ defmodule Article.MixProject do
       {:phoenix, "~> 1.8"},
       {:phoenix_live_view, "~> 1.1"},
       {:bandit, "~> 1.5"},
-      {:jason, "~> 1.4"}
+      {:jason, "~> 1.4"},
+      {:earmark_parser, "~> 1.4"},
+      {:makeup_elixir, "~> 1.0"},
+      {:lazy_html, ">= 0.1.0", only: :test}
     ]
   end
 end

@@ -1,6 +1,7 @@
 import * as Runtime from "@beam-js/runtime";
 import { BeamTerm, BeamVM } from "@beam-js/runtime";
 import { generate } from "astring";
+import { SimpleSourceMap } from "./sourcemap.js";
 
 export interface ESTreeProgram {
   type: "Program";
@@ -77,7 +78,11 @@ export async function loadEstreeAst(
     typeof astOrJson === "string" ? JSON.parse(astOrJson) : astOrJson;
 
   if (hasResolvableImports(raw)) {
-    const code = generate(raw as Parameters<typeof generate>[0]);
+    const sm = new SimpleSourceMap();
+    const generated = generate(raw as Parameters<typeof generate>[0], {
+      sourceMap: sm as any
+    });
+    const code = generated + sm.toInlineComment();
     const mod = await importEsmSource(code);
     mod.registerAll(vm);
     return mod;

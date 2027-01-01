@@ -76,4 +76,25 @@ defmodule BeamJS.DOM do
   def on(el, event_name, pid, tag) do
     :beam_js_ffi.add_event_listener(el, event_name, pid, tag)
   end
+
+  def ref(root, name) do
+    JS.call(root, "querySelector", ["[data-ref=\"" <> name <> "\"]"])
+  end
+
+  def on_ref(root, name, event_name, pid, tag) do
+    el = ref(root, name)
+    on(el, event_name, pid, tag)
+  end
+
+  def bind_island(root, pid) do
+    :beam_js_ffi.bind_island(root, pid)
+  end
+
+  def patch_slots(root, state) do
+    :beam_js_ffi.patch_slots(root, state)
+  end
+
+  def cleanup(handle) do
+    :beam_js_ffi.cleanup(handle)
+  end
 end

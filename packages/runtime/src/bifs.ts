@@ -386,6 +386,10 @@ export const bif_erlang_exit_1: BeamFn = (_vm, _p, [reason]) => {
   throw new BeamError(reason, `BEAM exit: ${formatTerm(reason)}`);
 };
 
+export const bif_erlang_raise_2: BeamFn = (_vm, _p, [_stack, reason]) => {
+  throw new BeamError(reason, `BEAM raise: ${formatTerm(reason)}`);
+};
+
 export const bif_erlang_max_2: BeamFn = (_vm, _p, [a, b]) =>
   compareTerm(a, b) >= 0 ? a : b;
 
@@ -547,6 +551,63 @@ export const bif_binary_split_2: BeamFn = (_vm, _p, [subject, pattern]) => {
   );
 };
 
+export const bif_binary_split_3: BeamFn = (_vm, _p, [subject, pattern, opts]) => {
+  if (!isBinary(subject) || !isBinary(pattern)) {
+    throw new BeamError(atom("badarg"));
+  }
+  const s = binaryToString(subject);
+  const p = binaryToString(pattern);
+  const optList = listToArray(opts);
+  const isGlobal = optList.some((o) => isAtom(o) && o.name === "global");
+  if (!isGlobal) {
+    return bif_binary_split_2(_vm, _p, [subject, pattern]);
+  }
+  return list(...s.split(p).map(binaryFromString));
+};
+
+export const bif_binary_replace_3: BeamFn = (_vm, _p, [subject, pattern, replacement]) => {
+  if (!isBinary(subject) || !isBinary(pattern) || !isBinary(replacement)) {
+    throw new BeamError(atom("badarg"));
+  }
+  const s = binaryToString(subject);
+  const p = binaryToString(pattern);
+  const r = binaryToString(replacement);
+  return binaryFromString(s.replace(p, r));
+};
+
+export const bif_binary_replace_4: BeamFn = (_vm, _p, [subject, pattern, replacement, opts]) => {
+  if (!isBinary(subject) || !isBinary(pattern) || !isBinary(replacement)) {
+    throw new BeamError(atom("badarg"));
+  }
+  const s = binaryToString(subject);
+  const p = binaryToString(pattern);
+  const r = binaryToString(replacement);
+  const optList = listToArray(opts);
+  const isGlobal = optList.some((o) => isAtom(o) && o.name === "global");
+  return binaryFromString(isGlobal ? s.split(p).join(r) : s.replace(p, r));
+};
+
+// ---- Individual tree-shakeable :string BIF exports ----
+
+export const bif_string_trim_1: BeamFn = (_vm, _p, [s]) => {
+  if (!isBinary(s)) throw new BeamError(atom("badarg"));
+  return binaryFromString(binaryToString(s).trim());
+};
+
+export const bif_string_lowercase_1: BeamFn = (_vm, _p, [s]) => {
+  if (!isBinary(s)) throw new BeamError(atom("badarg"));
+  return binaryFromString(binaryToString(s).toLowerCase());
+};
+
+export const bif_string_find_2: BeamFn = (_vm, _p, [subject, pattern]) => {
+  if (!isBinary(subject) || !isBinary(pattern)) throw new BeamError(atom("badarg"));
+  const s = binaryToString(subject);
+  const p = binaryToString(pattern);
+  const idx = s.indexOf(p);
+  if (idx < 0) return atom("nomatch");
+  return binaryFromString(s.slice(idx));
+};
+
 // ---- Full registration helper (for createVM()) ----
 
 export function registerCoreBifs(vm: BeamVM): void {
@@ -629,6 +690,7 @@ export function registerCoreBifs(vm: BeamVM): void {
     "error/2": bif_erlang_error_2,
     "throw/1": bif_erlang_throw_1,
     "exit/1": bif_erlang_exit_1,
+    "raise/2": bif_erlang_raise_2,
     "max/2": bif_erlang_max_2,
     "min/2": bif_erlang_min_2
   });
@@ -661,6 +723,15 @@ export function registerCoreBifs(vm: BeamVM): void {
 
   vm.registerModule("binary", {
     "part/3": bif_binary_part_3,
-    "split/2": bif_binary_split_2
+    "split/2": bif_binary_split_2,
+    "split/3": bif_binary_split_3,
+    "replace/3": bif_binary_replace_3,
+    "replace/4": bif_binary_replace_4
+  });
+
+  vm.registerModule("string", {
+    "trim/1": bif_string_trim_1,
+    "lowercase/1": bif_string_lowercase_1,
+    "find/2": bif_string_find_2
   });
 }

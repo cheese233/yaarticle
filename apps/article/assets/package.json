@@ -8,9 +8,13 @@
   },
   "dependencies": {
     "@beam-js/phoenix": "workspace:*",
-    "@beam-js/runtime": "workspace:*"
+    "@beam-js/runtime": "workspace:*",
+    "@unocss/preset-uno": "^66.0.0",
+    "@unocss/runtime": "^66.0.0"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
+    "@unocss/cli": "^66.0.0",
+    "esbuild": "^0.25.0",
+    "unocss": "^66.0.0"
   }
 }

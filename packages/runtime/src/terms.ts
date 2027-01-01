@@ -146,6 +146,51 @@ export function binaryToString(bin: BeamBinary): string {
   return textDecoder.decode(bin.bytes);
 }
 
+export interface BsMatchState {
+  readonly bytes: Uint8Array;
+  bitPos: number;
+}
+
+export function bsStartMatch(term: BeamTerm): BsMatchState | null {
+  if (!isBinary(term)) return null;
+  return { bytes: term.bytes, bitPos: 0 };
+}
+
+export function bsReadInt(ctx: BsMatchState, bits: number): BeamInteger | null {
+  if (ctx.bitPos + bits > ctx.bytes.length * 8) return null;
+  let val = 0n;
+  for (let i = 0; i < bits; i++) {
+    const bp = ctx.bitPos + i;
+    const bit = (ctx.bytes[bp >> 3] >> (7 - (bp & 7))) & 1;
+    val = (val << 1n) | BigInt(bit);
+  }
+  ctx.bitPos += bits;
+  return normalizeInt(val);
+}
+
+export function bsMatchEq(ctx: BsMatchState, bits: number, expected: BeamInteger): boolean {
+  const saved = ctx.bitPos;
+  const val = bsReadInt(ctx, bits);
+  if (val === null || toBigInt(val) !== toBigInt(expected)) {
+    ctx.bitPos = saved;
+    return false;
+  }
+  return true;
+}
+
+export function bsMatchString(ctx: BsMatchState, expected: string): boolean {
+  const expectedBytes = textEncoder.encode(expected);
+  const bytePos = ctx.bitPos >> 3;
+  if ((ctx.bitPos & 7) !== 0 || bytePos + expectedBytes.length > ctx.bytes.length) {
+    return false;
+  }
+  for (let i = 0; i < expectedBytes.length; i++) {
+    if (ctx.bytes[bytePos + i] !== expectedBytes[i]) return false;
+  }
+  ctx.bitPos += expectedBytes.length * 8;
+  return true;
+}
+
 export function beamMap(
   entries: readonly (readonly [BeamTerm, BeamTerm])[] = []
 ): BeamMap {
@@ -577,5 +622,14 @@ export function fromJs(v: unknown): BeamTerm {
   if (typeof v === "string") return binaryFromString(v);
   if (v instanceof Uint8Array) return binary(v);
   if (Array.isArray(v)) return list(...v.map(fromJs));
+  if (
+    typeof v === "object" &&
+    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
+  ) {
+    const entries = Object.entries(v as Record<string, unknown>).map(
+      ([k, val]) => [atom(k), fromJs(val)] as const
+    );
+    return beamMap(entries);
+  }
   return jsRef(v);
 }
