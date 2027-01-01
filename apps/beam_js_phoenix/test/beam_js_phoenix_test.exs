@@ -23,6 +23,7 @@ defmodule BeamJSPhoenixTest do
 
   setup do
     Application.delete_env(:beam_js_phoenix, :authorize)
+    on_exit(fn -> Application.delete_env(:beam_js_phoenix, :authorize) end)
     :ok
   end
 
