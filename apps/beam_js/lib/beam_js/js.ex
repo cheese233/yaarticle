@@ -16,5 +16,6 @@ defmodule BeamJS.JS do
   def new(ctor, args), do: :beam_js_ffi.new(ctor, args)
   def await(promise), do: :beam_js_ffi.await(promise)
   def send_after(pid, msg, ms), do: :beam_js_ffi.send_after(pid, msg, ms)
+  def inspect(term), do: :beam_js_ffi.to_string(term)
   def log(term), do: :beam_js_ffi.console_log(term)
 end

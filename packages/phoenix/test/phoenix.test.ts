@@ -50,7 +50,7 @@ case BeamJS.Eval.compile_string(${JSON.stringify(code)}, vars: ${JSON.stringify(
 end
 `;
   writeFileSync(scriptPath, script, "utf8");
-  execFileSync("mix", ["run", scriptPath], {
+  execFileSync("mix", ["run", "--no-start", scriptPath], {
     cwd: REPO_ROOT,
     shell: true,
     stdio: "pipe"
@@ -71,7 +71,7 @@ end
 File.write!(${JSON.stringify(outPath)}, json)
 `;
   writeFileSync(scriptPath, script, "utf8");
-  execFileSync("mix", ["run", scriptPath], {
+  execFileSync("mix", ["run", "--no-start", scriptPath], {
     cwd: REPO_ROOT,
     shell: true,
     stdio: "pipe"
@@ -256,6 +256,106 @@ describe("@beam-js/runtime BIF extensions & @beam-js/phoenix remote Code.eval_st
 
       expect(dom.window.document.getElementById("out")!.textContent).toBe("Eval=36");
       hook.destroyed.call(ctx);
+    } finally {
+      (globalThis as any).window = prevWindow;
+      (globalThis as any).document = prevDocument;
+    }
+  });
+
+  it("drives the full apps/article Phoenix app (REPL + Counter + Todo + Ticker actors)", async () => {
+    const scriptPath = join(tempDir, "render_article.exs");
+    const htmlPath = join(tempDir, "article.html");
+    const script = `
+conn = Plug.Test.conn(:get, "/") |> ArticleWeb.Endpoint.call(ArticleWeb.Endpoint.init([]))
+File.write!(${JSON.stringify(htmlPath)}, conn.resp_body)
+`;
+    writeFileSync(scriptPath, script, "utf8");
+    execFileSync("mix", ["run", scriptPath], {
+      cwd: REPO_ROOT,
+      shell: true,
+      stdio: "pipe"
+    });
+
+    const html = readFileSync(htmlPath, "utf8");
+    const dom = new JSDOM(html);
+
+    const prevWindow = (globalThis as any).window;
+    const prevDocument = (globalThis as any).document;
+    (globalThis as any).window = dom.window;
+    (globalThis as any).document = dom.window.document;
+
+    try {
+      const doc = dom.window.document;
+      const astScript = doc.querySelector('script[type="application/beam-ast+json"]');
+      expect(astScript?.textContent).toBeTruthy();
+
+      // Replace http://localhost/assets/beam-js-runtime.js with local file:// URL for Node native ESM import()
+      const astJson = astScript!.textContent!.replace(
+        /"http:\/\/[^"]+\/assets\/beam-js-runtime\.js"/g,
+        JSON.stringify(RUNTIME_URL)
+      );
+
+      const channel = createLocalPhoenixChannelBridge();
+      const vm = createVM({
+        extensions: [
+          createPhoenixEvalExtension({
+            channel,
+            runtimeImport: RUNTIME_URL,
+            aliases: ["BeamJS.JS", "BeamJS.DOM"]
+          })
+        ]
+      });
+
+      const loaded = await loadEstreeAst(vm, astJson);
+      await loaded.start!(vm);
+
+      // 1. VM status
+      expect(doc.getElementById("vm-status")!.textContent).toBe(
+        "BEAM VM Running (4 Elixir Actors)"
+      );
+
+      // 2. Counter actor
+      (doc.getElementById("btn-inc-1") as HTMLButtonElement).click();
+      (doc.getElementById("btn-inc-5") as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(doc.getElementById("counter-value")!.textContent).toBe("6");
+
+      // 3. Todo actor
+      const todoInput = doc.getElementById("todo-input") as HTMLInputElement;
+      todoInput.value = "Phoenix BEAM Actor";
+      (doc.getElementById("todo-add") as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(doc.getElementById("todo-count")!.textContent).toBe("1");
+      expect(doc.getElementById("todo-list")!.textContent).toContain("#1 Phoenix BEAM Actor");
+
+      // 4. Interactive REPL actor with persistent bindings
+      const input = doc.getElementById("repl-input") as HTMLTextAreaElement;
+      const runBtn = doc.getElementById("repl-run") as HTMLButtonElement;
+      const resetBtn = doc.getElementById("repl-reset") as HTMLButtonElement;
+      const output = doc.getElementById("repl-output")!;
+      const bindingsEl = doc.getElementById("repl-bindings")!;
+
+      input.value = "x = 10";
+      runBtn.click();
+      await new Promise((r) => setTimeout(r, 1800));
+      expect(output.textContent).toContain("iex(1)> x = 10");
+      expect(output.textContent).toContain("=> 10");
+      expect(bindingsEl.textContent).toContain(":x");
+
+      input.value = "a = x + 1\na * 2";
+      runBtn.click();
+      await new Promise((r) => setTimeout(r, 1800));
+      expect(output.textContent).toContain("=> 22");
+      expect(bindingsEl.textContent).toContain(":a");
+
+      resetBtn.click();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(output.textContent).toBe("");
+      expect(bindingsEl.textContent).toBe("[]");
+
+      // 5. Ticker actor (receive after 250)
+      const ticks = Number(doc.getElementById("beam-ticks")!.textContent);
+      expect(ticks).toBeGreaterThanOrEqual(1);
     } finally {
       (globalThis as any).window = prevWindow;
       (globalThis as any).document = prevDocument;

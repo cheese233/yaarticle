@@ -1,18 +1,16 @@
 {
-  "name": "@beam-js/browser-demo",
+  "name": "@article/assets",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "build": "node build.mjs"
   },
   "dependencies": {
+    "@beam-js/phoenix": "workspace:*",
     "@beam-js/runtime": "workspace:*"
   },
   "devDependencies": {
-    "@beam-js/bundler": "workspace:*",
-    "vite": "^6.2.0"
+    "esbuild": "^0.25.0"
   }
 }
