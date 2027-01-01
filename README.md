@@ -12,7 +12,7 @@ A pure JS/TS BEAM VM runtime (`@beam-js/runtime`) paired with an isolated Elixir
 - **Pure JS BEAM VM** (`packages/runtime`, `@beam-js/runtime`):
   - Zero WASM / native dependencies.
   - Promise-based cooperative scheduler (`async` per process, `await` on `receive` and reduction yield) + lightweight tail-call trampoline + `switch (label)` BEAM jump dispatch.
-  - Core `:erlang`, `:maps`, `:lists`, and `:binary` BIFs enabled by default in `createVM()`; `:beam_js_ffi` is opt-in via `registerJsFfi(vm)`.
+  - Core `:erlang`, `:maps`, `:lists`, `:binary`, and `:beam_js_ffi` BIFs registered automatically by `createVM()`.
 - **Browser Demo** (`examples/browser`):
   - Vite app running 3 concurrent Elixir actors (Counter, Todo list, and a 250ms `receive ... after` Ticker) generated from `examples/browser/demo.exs`.
 

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { createVM, registerJsFfi } from "../src/index.js";
+import { createVM } from "../src/index.js";
 
 const DEMO_DIR = resolve(import.meta.dirname, "../../../examples/browser");
 
@@ -21,7 +21,6 @@ describe("Browser Demo (examples/browser/index.html + src/app.mjs)", () => {
       const appUrl = pathToFileURL(resolve(DEMO_DIR, "src/app.mjs")).href;
       const app = await import(appUrl);
       const vm = createVM();
-      registerJsFfi(vm);
       await app.start(vm);
 
       const doc = dom.window.document;

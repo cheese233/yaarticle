@@ -10,7 +10,6 @@ import {
   createVM,
   eqExact,
   list,
-  registerJsFfi,
   tuple,
   atom
 } from "../src/index.js";
@@ -191,7 +190,6 @@ describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
 
       const mod = await import(modUrl);
       const vm = createVM();
-      registerJsFfi(vm);
       const actorPid = await mod.start(vm);
 
       const btn = dom.window.document.getElementById("inc")!;
