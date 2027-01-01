@@ -1,7 +1,8 @@
 defmodule BeamJS do
   @moduledoc """
   Pure Elixir entry point for compiling a `do ... end` block (using our isolated
-  `BeamJS.Kernel` subset) into a standalone ES module targeting `@beam-js/runtime`.
+  `BeamJS.Kernel` subset) into a standard ESTree JS AST (`Program` map or JSON)
+  targeting `@beam-js/runtime`, ready to be built by esbuild / Rollup / Vite.
 
   Browser/JS FFI modules (`BeamJS.JS`, `BeamJS.DOM`) are NOT auto-imported or
   auto-bundled; pass `extra_modules: [BeamJS.JS, BeamJS.DOM]` and alias them
@@ -12,14 +13,14 @@ defmodule BeamJS do
 
   @doc """
   Compiles the given `do ... end` block in an isolated scope (host `Kernel` excluded,
-  only `BeamJS.Kernel` imported) directly into an ES module string with
-  `import * as B from "@beam-js/runtime"`.
+  only `BeamJS.Kernel` imported) into an ESTree `Program` AST map.
 
   Options:
     * `:module` - module name to compile into (default: `BeamJS.App`)
     * `:entry` - `{fun_atom, arity}` entry point for exported `start/2` (default: `{:main, 0}`)
     * `:runtime_import` - import specifier for runtime (default: `"@beam-js/runtime"`)
     * `:extra_modules` - additional Elixir modules to AOT-compile alongside the block (default: `[]`)
+    * `:format` - `:ast` (default, returns ESTree map) or `:json` (returns ESTree JSON string)
   """
   defmacro compile(opts \\ [], do: block) do
     escaped_block = Macro.escape(block)
@@ -30,13 +31,15 @@ defmodule BeamJS do
   end
 
   @doc """
-  Pure Elixir function that compiles a quoted `do ... end` AST into an ES module JS string.
+  Pure Elixir function that compiles a quoted `do ... end` AST into an ESTree
+  `Program` AST map (or JSON string when `format: :json`).
   """
   def compile_quoted(block_ast, opts \\ []) do
     mod_name = Keyword.get(opts, :module, BeamJS.App)
     {entry_fun, entry_arity} = Keyword.get(opts, :entry, {:main, 0})
     runtime_import = Keyword.get(opts, :runtime_import, "@beam-js/runtime")
     extra_modules = Keyword.get(opts, :extra_modules, [])
+    format = Keyword.get(opts, :format, :ast)
 
     module_ast =
       quote do
@@ -48,7 +51,6 @@ defmodule BeamJS do
         end
       end
 
-    # Compile in memory without polluting disk; capture {module, beam_binary}
     prev_ignore = Code.get_compiler_option(:ignore_module_conflict)
     Code.put_compiler_option(:ignore_module_conflict, true)
 
@@ -69,10 +71,25 @@ defmodule BeamJS do
         end
       end)
 
-    BeamJS.AOT.compile_modules(
-      included_beams ++ compiled_user,
-      runtime_import: runtime_import,
-      entry: {mod_name, entry_fun, entry_arity}
-    )
+    ast =
+      BeamJS.AOT.compile_modules(
+        included_beams ++ compiled_user,
+        runtime_import: runtime_import,
+        entry: {mod_name, entry_fun, entry_arity}
+      )
+
+    case format do
+      :ast -> ast
+      :json -> to_json(ast)
+    end
+  end
+
+  @doc """
+  Serializes an ESTree AST map to a JSON string using OTP's built-in `:json` module.
+  """
+  def to_json(ast) do
+    ast
+    |> :json.encode()
+    |> IO.iodata_to_binary()
   end
 end

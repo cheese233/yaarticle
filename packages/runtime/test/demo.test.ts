@@ -1,16 +1,20 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildAstWithEsbuild } from "@beam-js/bundler";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { createVM } from "../src/index.js";
 
 const DEMO_DIR = resolve(import.meta.dirname, "../../../examples/browser");
 
-describe("Browser Demo (examples/browser/index.html + src/app.mjs)", () => {
-  it("runs all 3 Elixir actors (Counter, Todo, Ticker) against the real demo HTML", async () => {
+describe("Browser Demo (examples/browser/index.html + src/app.ast.json -> esbuild)", () => {
+  it("runs all 3 Elixir actors (Counter, Todo, Ticker) built from ESTree AST JSON", async () => {
     const html = readFileSync(resolve(DEMO_DIR, "index.html"), "utf8");
     const dom = new JSDOM(html);
+    const tempDir = mkdtempSync(join(tmpdir(), "beam-js-demo-"));
+    const builtPath = join(tempDir, "app.mjs");
 
     const prevWindow = (globalThis as any).window;
     const prevDocument = (globalThis as any).document;
@@ -18,8 +22,14 @@ describe("Browser Demo (examples/browser/index.html + src/app.mjs)", () => {
     (globalThis as any).document = dom.window.document;
 
     try {
-      const appUrl = pathToFileURL(resolve(DEMO_DIR, "src/app.mjs")).href;
-      const app = await import(appUrl);
+      await buildAstWithEsbuild(resolve(DEMO_DIR, "src/app.ast.json"), {
+        outfile: builtPath,
+        bundle: true,
+        format: "esm",
+        platform: "neutral"
+      });
+
+      const app = await import(pathToFileURL(builtPath).href);
       const vm = createVM();
       await app.start(vm);
 
@@ -73,6 +83,7 @@ describe("Browser Demo (examples/browser/index.html + src/app.mjs)", () => {
     } finally {
       (globalThis as any).window = prevWindow;
       (globalThis as any).document = prevDocument;
+      rmSync(tempDir, { recursive: true, force: true });
     }
   });
 });

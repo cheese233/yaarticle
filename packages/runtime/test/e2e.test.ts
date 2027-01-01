@@ -3,16 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildAstWithEsbuild } from "@beam-js/bundler";
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  binaryToString,
-  createVM,
-  eqExact,
-  list,
-  tuple,
-  atom
-} from "../src/index.js";
+import { binaryToString, createVM, eqExact, list, tuple, atom } from "../src/index.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const RUNTIME_ENTRY = pathToFileURL(
@@ -21,12 +15,13 @@ const RUNTIME_ENTRY = pathToFileURL(
 
 let tempDir: string;
 
-function compileElixirDoBlock(
+async function compileElixirDoBlock(
   name: string,
   elixirBody: string,
   extraModules: string[] = []
-): string {
+): Promise<string> {
   const scriptPath = join(tempDir, `${name}.exs`);
+  const astPath = join(tempDir, `${name}.ast.json`);
   const outPath = join(tempDir, `${name}.mjs`);
   const modName = `BeamJS.E2E.${name}`;
   const extraOpt =
@@ -34,10 +29,10 @@ function compileElixirDoBlock(
 
   const script = `
 require BeamJS
-js = BeamJS.compile module: ${modName}, entry: {:main, 0}, runtime_import: ${JSON.stringify(RUNTIME_ENTRY)}${extraOpt} do
+ast_json = BeamJS.compile module: ${modName}, entry: {:main, 0}, runtime_import: ${JSON.stringify(RUNTIME_ENTRY)}, format: :json${extraOpt} do
 ${elixirBody}
 end
-File.write!(${JSON.stringify(outPath)}, js)
+File.write!(${JSON.stringify(astPath)}, ast_json)
 `;
   writeFileSync(scriptPath, script, "utf8");
 
@@ -47,10 +42,17 @@ File.write!(${JSON.stringify(outPath)}, js)
     stdio: "pipe"
   });
 
+  // Build the Elixir-generated ESTree AST JSON into JS via esbuild!
+  await buildAstWithEsbuild(astPath, {
+    outfile: outPath,
+    format: "esm",
+    bundle: false
+  });
+
   return pathToFileURL(outPath).href;
 }
 
-describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
+describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E", () => {
   beforeAll(() => {
     tempDir = mkdtempSync(join(tmpdir(), "beam-js-e2e-"));
   });
@@ -60,7 +62,7 @@ describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
   });
 
   it("executes custom Kernel macros, tail recursion, closures, maps, and strings", async () => {
-    const modUrl = compileElixirDoBlock(
+    const modUrl = await compileElixirDoBlock(
       "LangFeatures",
       `
       def fact(0, acc), do: acc
@@ -106,7 +108,7 @@ describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
   });
 
   it("executes BEAM actors (spawn, send, selective receive, after timeout)", async () => {
-    const modUrl = compileElixirDoBlock(
+    const modUrl = await compileElixirDoBlock(
       "Actors",
       `
       def counter(val) do
@@ -159,7 +161,7 @@ describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
     (globalThis as any).document = dom.window.document;
 
     try {
-      const modUrl = compileElixirDoBlock(
+      const modUrl = await compileElixirDoBlock(
         "DomActor",
         `
         alias BeamJS.DOM
@@ -200,11 +202,9 @@ describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
       btn.click();
       btn.click();
 
-      // Give microtasks/scheduler a tick to process the 3 click messages
       await new Promise((r) => setTimeout(r, 30));
       expect(countEl.textContent).toBe("Count: 3");
 
-      // Also verify JS FFI returned actorPid works with BEAM messaging
       const reply = await vm.scheduler.runAndAwait(async (proc) => {
         vm.scheduler.send(actorPid, tuple(atom("done"), proc.pid));
         await proc.waitForMessage(200);

@@ -1,9 +1,10 @@
 require BeamJS
 
-js =
+ast_json =
   BeamJS.compile module: BeamJS.BrowserDemo,
                  entry: {:main, 0},
-                 extra_modules: [BeamJS.JS, BeamJS.DOM] do
+                 extra_modules: [BeamJS.JS, BeamJS.DOM],
+                 format: :json do
     alias BeamJS.DOM
 
     def append_log(log_el, text) do
@@ -95,7 +96,7 @@ js =
     end
   end
 
-out_path = Path.expand("src/app.mjs", __DIR__)
+out_path = Path.expand("src/app.ast.json", __DIR__)
 File.mkdir_p!(Path.dirname(out_path))
-File.write!(out_path, js)
-IO.puts("Generated #{out_path} (#{byte_size(js)} bytes)")
+File.write!(out_path, ast_json)
+IO.puts("Generated #{out_path} (#{byte_size(ast_json)} bytes ESTree AST JSON)")

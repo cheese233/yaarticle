@@ -12,6 +12,7 @@
     "@beam-js/runtime": "workspace:*"
   },
   "devDependencies": {
+    "@beam-js/bundler": "workspace:*",
     "vite": "^6.2.0"
   }
 }

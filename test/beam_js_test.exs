@@ -3,8 +3,8 @@ defmodule BeamJSTest do
 
   require BeamJS
 
-  test "compiles isolated do..end block into standalone ESM importing @beam-js/runtime" do
-    js =
+  test "compiles isolated do..end block into ESTree Program AST without DOM/JS FFI by default" do
+    ast =
       BeamJS.compile module: BeamJS.TestMath, entry: {:main, 0} do
         def add(a, b), do: a + b
 
@@ -16,21 +16,25 @@ defmodule BeamJSTest do
         end
       end
 
-    assert String.contains?(js, ~s(import * as B from "@beam-js/runtime";))
-    assert String.contains?(js, "export function registerAll(vm)")
-    assert String.contains?(js, "export async function start(")
-    assert String.contains?(js, ~s("Elixir.BeamJS.Kernel"))
-    assert String.contains?(js, ~s("Elixir.BeamJS.TestMath"))
+    assert %{type: "Program", sourceType: "module", body: [import_node | _]} = ast
+    assert %{type: "ImportDeclaration", source: %{type: "Literal", value: "@beam-js/runtime"}} = import_node
+
+    json = BeamJS.to_json(ast)
+    assert String.contains?(json, ~s("registerAll"))
+    assert String.contains?(json, ~s("start"))
+    assert String.contains?(json, ~s("Elixir.BeamJS.Kernel"))
+    assert String.contains?(json, ~s("Elixir.BeamJS.TestMath"))
+
     # Ensure stock Elixir.Kernel and opt-in DOM/JS FFI are NOT included by default
-    refute String.contains?(js, ~s("Elixir.Kernel"))
-    refute String.contains?(js, ~s("Elixir.BeamJS.DOM"))
-    refute String.contains?(js, ~s("Elixir.BeamJS.JS"))
-    refute String.contains?(js, ~s("beam_js_ffi"))
+    refute String.contains?(json, ~s("Elixir.Kernel"))
+    refute String.contains?(json, ~s("Elixir.BeamJS.DOM"))
+    refute String.contains?(json, ~s("Elixir.BeamJS.JS"))
+    refute String.contains?(json, ~s("beam_js_ffi"))
   end
 
-  test "compiles closures, maps, processes, receive/after, and DOM calls" do
-    js =
-      BeamJS.compile module: BeamJS.TestActor, entry: {:main, 0} do
+  test "compiles closures, maps, processes, and receive/after into valid ESTree JSON" do
+    json =
+      BeamJS.compile module: BeamJS.TestActor, entry: {:main, 0}, format: :json do
         def make_adder(x) do
           fn y -> x + y end
         end
@@ -61,18 +65,19 @@ defmodule BeamJSTest do
         end
       end
 
-    assert String.contains?(js, "B.makeFun(")
-    assert String.contains?(js, "proc.peekMessage()")
-    assert String.contains?(js, "proc.waitForMessage(")
-    assert String.contains?(js, "vm.bsCreateBin(")
-    refute String.contains?(js, ~s("Elixir.Kernel"))
+    assert String.contains?(json, ~s("makeFun"))
+    assert String.contains?(json, ~s("peekMessage"))
+    assert String.contains?(json, ~s("waitForMessage"))
+    assert String.contains?(json, ~s("bsCreateBin"))
+    refute String.contains?(json, ~s("Elixir.Kernel"))
   end
 
   test "compiles DOM and JS FFI calls cleanly when explicitly opted in" do
-    js =
+    json =
       BeamJS.compile module: BeamJS.TestDom,
                      entry: {:main, 0},
-                     extra_modules: [BeamJS.JS, BeamJS.DOM] do
+                     extra_modules: [BeamJS.JS, BeamJS.DOM],
+                     format: :json do
         alias BeamJS.DOM
 
         def main() do
@@ -83,9 +88,9 @@ defmodule BeamJSTest do
         end
       end
 
-    assert String.contains?(js, ~s("Elixir.BeamJS.DOM"))
-    assert String.contains?(js, ~s("Elixir.BeamJS.JS"))
-    assert String.contains?(js, ~s("beam_js_ffi"))
-    refute String.contains?(js, ~s("Elixir.Kernel"))
+    assert String.contains?(json, ~s("Elixir.BeamJS.DOM"))
+    assert String.contains?(json, ~s("Elixir.BeamJS.JS"))
+    assert String.contains?(json, ~s("beam_js_ffi"))
+    refute String.contains?(json, ~s("Elixir.Kernel"))
   end
 end
