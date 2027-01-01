@@ -37,6 +37,25 @@ importers:
         specifier: ^5.8.0
         version: 5.9.3
 
+  packages/phoenix:
+    dependencies:
+      '@beam-js/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      astring:
+        specifier: ^1.9.0
+        version: 1.9.0
+    devDependencies:
+      jsdom:
+        specifier: ^26.0.0
+        version: 26.1.0
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.0
+        version: 3.2.7(@types/node@22.20.8)(jsdom@26.1.0)
+
   packages/runtime:
     devDependencies:
       '@beam-js/bundler':

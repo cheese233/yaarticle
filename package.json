@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "pnpm --filter @beam-js/runtime build && pnpm --filter @beam-js/bundler build",
-    "test": "pnpm --filter @beam-js/runtime test",
+    "build": "pnpm --filter @beam-js/runtime build && pnpm --filter @beam-js/bundler build && pnpm --filter @beam-js/phoenix build",
+    "test": "pnpm --filter @beam-js/runtime test && pnpm --filter @beam-js/phoenix test",
     "demo:compile": "mix run examples/browser/demo.exs",
     "demo:dev": "pnpm --filter @beam-js/browser-demo dev",
     "demo:build": "pnpm --filter @beam-js/browser-demo build"

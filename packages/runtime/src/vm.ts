@@ -25,6 +25,11 @@ export type BeamFn = (
   args: BeamTerm[]
 ) => Promise<BeamTerm | TailCall> | BeamTerm | TailCall;
 
+export interface BeamExtension {
+  readonly name: string;
+  setup(vm: BeamVM): void;
+}
+
 export function tailCall(
   module: string,
   fn: string,
@@ -61,8 +66,9 @@ export type BsCreateSegment =
 export class BeamVM {
   readonly scheduler = new Scheduler();
   private readonly modules = new Map<string, Map<string, BeamFn>>();
+  private readonly extensions = new Set<string>();
 
-  registerModule(moduleName: string, functions: Record<string, BeamFn>): void {
+  registerModule(moduleName: string, functions: Record<string, BeamFn>): this {
     let mod = this.modules.get(moduleName);
     if (!mod) {
       mod = new Map();
@@ -71,6 +77,50 @@ export class BeamVM {
     for (const [key, fn] of Object.entries(functions)) {
       mod.set(key, fn);
     }
+    return this;
+  }
+
+  /**
+   * Registers or overrides a single BIF on any existing or new module.
+   */
+  registerBif(
+    moduleName: string,
+    fnName: string,
+    arity: number,
+    fn: BeamFn
+  ): this {
+    return this.registerModule(moduleName, { [`${fnName}/${arity}`]: fn });
+  }
+
+  /**
+   * Merges a set of BIFs into an existing or new module (preserving existing functions).
+   */
+  registerBifs(moduleName: string, functions: Record<string, BeamFn>): this {
+    return this.registerModule(moduleName, functions);
+  }
+
+  /**
+   * Retrieves an existing BIF implementation (useful for extensions wrapping existing BIFs).
+   */
+  getBif(moduleName: string, fnName: string, arity: number): BeamFn | undefined {
+    return this.modules.get(moduleName)?.get(`${fnName}/${arity}`);
+  }
+
+  /**
+   * Applies a BeamExtension or setup callback to extend existing or new BIFs on this VM.
+   */
+  extend(extension: BeamExtension | ((vm: BeamVM) => void)): this {
+    if (typeof extension === "function") {
+      extension(this);
+    } else {
+      extension.setup(this);
+      this.extensions.add(extension.name);
+    }
+    return this;
+  }
+
+  hasExtension(name: string): boolean {
+    return this.extensions.has(name);
   }
 
   hasFunction(moduleName: string, fnName: string, arity: number): boolean {
