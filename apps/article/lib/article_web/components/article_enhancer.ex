@@ -9,7 +9,7 @@ defmodule ArticleWeb.Components.ArticleEnhancer do
 
   defclient attach_copy_buttons(pid) do
     arr_ctor = JS.get_ref(JS.global(), "Array")
-    pre_nodes = JS.call(JS.document(), "querySelectorAll", [".article-prose pre"])
+    pre_nodes = JS.call(JS.document(), "querySelectorAll", [".article-prose pre:not([beam-text])"])
     pres = JS.call(arr_ctor, "from", [pre_nodes])
     attach_list(pres, 0, pid, [])
   end
@@ -27,7 +27,7 @@ defmodule ArticleWeb.Components.ArticleEnhancer do
     DOM.set_attr(
       btn,
       "class",
-      "fluent-btn absolute right-2 top-2 rounded-md bg-surface-container-high px-2 py-0.5 text-xs text-on-surface-variant"
+      "fui-Button fui-Button--small absolute right-2 top-2"
     )
 
     DOM.append_child(pre, btn)

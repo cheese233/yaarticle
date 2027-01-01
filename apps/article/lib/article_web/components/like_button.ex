@@ -1,12 +1,10 @@
 defmodule ArticleWeb.Components.LikeButton do
   @moduledoc """
-  Unified `BeamJS.Phoenix.Component` demonstrating:
-    * `defserver increment/1` (writes to CouchDB/Memory store on Phoenix BEAM)
-    * `defclient handle_event/3` (Optimistic UI + LiveView-style fine-grained slot patching)
-    * Full SSR `~H` template callable directly in HEEx or Markdown (`<.like_button slug="..." />`)
+  Unified `BeamJS.Phoenix.Component` with Fluent UI 2 Button + Tokamak Well styling.
   """
 
   use BeamJS.Phoenix.Component
+  import ArticleWeb.Components.UI
 
   defserver increment(slug) do
     case Article.Store.increment_likes(slug) do
@@ -23,7 +21,7 @@ defmodule ArticleWeb.Components.LikeButton do
       {:ok, server_count} ->
         state
         |> map_put(:count, server_count)
-        |> map_put(:status, "已赞！")
+        |> map_put(:status, "感谢赞同")
 
       {:error, _reason} ->
         state
@@ -61,18 +59,14 @@ defmodule ArticleWeb.Components.LikeButton do
       id={@island_id}
       module={__MODULE__}
       state={%{slug: @slug, count: @count, status: "喜欢这篇文章"}}
-      class="my-4 inline-block"
+      class="my-3 inline-block"
     >
-      <div class="mat-well inline-flex items-center gap-3 rounded-xl px-4 py-2.5">
-        <button
-          type="button"
-          beam-click="like"
-          class="fluent-btn inline-flex items-center gap-2 rounded-lg bg-primary px-3.5 py-1.5 text-sm font-medium text-on-primary transition active:scale-95"
-        >
-          <span>♥</span>
+      <div class="mat-well inline-flex items-center gap-3 rounded-lg px-3 py-2">
+        <.f_button variant="primary" size="small" beam-click="like">
+          <.f_icon name="heart" class="h-3.5 w-3.5" />
           <span beam-text="count"><%= @count %></span>
-        </button>
-        <span beam-text="status" class="text-xs text-on-surface-variant">喜欢这篇文章</span>
+        </.f_button>
+        <span beam-text="status" class="text-xs font-medium text-on-surface-variant">喜欢这篇文章</span>
       </div>
     </.beam_island>
     """

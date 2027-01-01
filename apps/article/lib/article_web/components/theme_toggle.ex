@@ -1,8 +1,7 @@
 defmodule ArticleWeb.Components.ThemeToggle do
   @moduledoc """
-  Pure BeamJS theme & Material 3 Expressive accent palette switcher
+  Pure BeamJS theme & Material 3 dynamic seed palette switcher
   (`light` / `dark` + `violet` / `teal` / `amber`), persisted to `localStorage`.
-  Mounted inside the persistent layout so it survives LiveView soft navigation.
   """
 
   use BeamJS.Phoenix.Component
@@ -22,11 +21,11 @@ defmodule ArticleWeb.Components.ThemeToggle do
   defclient next_accent("teal"), do: "amber"
   defclient next_accent(_), do: "violet"
 
-  defclient label_for("dark"), do: "☀ 亮色"
-  defclient label_for(_), do: "☾ 暗色"
+  defclient label_for("dark"), do: "亮色"
+  defclient label_for(_), do: "暗色"
 
   defclient handle_event("toggle_theme", _params, state) do
-    cur = map_get(state, :theme, "dark")
+    cur = map_get(state, :theme, "light")
     next = if cur == "dark", do: "light", else: "dark"
     accent = map_get(state, :accent, "violet")
     apply_theme(next, accent)
@@ -37,13 +36,13 @@ defmodule ArticleWeb.Components.ThemeToggle do
   end
 
   defclient handle_event("cycle_accent", _params, state) do
-    theme = map_get(state, :theme, "dark")
+    theme = map_get(state, :theme, "light")
     accent = next_accent(map_get(state, :accent, "violet"))
     apply_theme(theme, accent)
 
     state
     |> map_put(:accent, accent)
-    |> map_put(:accent_label, "色板: " <> accent)
+    |> map_put(:accent_label, accent)
   end
 
   defclient mount(root, initial_state) do
@@ -51,7 +50,7 @@ defmodule ArticleWeb.Components.ThemeToggle do
       ls = JS.get_ref(JS.window(), "localStorage")
       saved_theme = JS.call(ls, "getItem", ["yaarticle_theme"])
       saved_accent = JS.call(ls, "getItem", ["yaarticle_accent"])
-      theme = if is_binary(saved_theme) and saved_theme != "", do: saved_theme, else: "dark"
+      theme = if is_binary(saved_theme) and saved_theme != "", do: saved_theme, else: "light"
       accent = if is_binary(saved_accent) and saved_accent != "", do: saved_accent, else: "violet"
       apply_theme(theme, accent)
 
@@ -60,7 +59,7 @@ defmodule ArticleWeb.Components.ThemeToggle do
         |> map_put(:theme, theme)
         |> map_put(:theme_label, label_for(theme))
         |> map_put(:accent, accent)
-        |> map_put(:accent_label, "色板: " <> accent)
+        |> map_put(:accent_label, accent)
 
       cleanup_handle = DOM.bind_island(root, self())
       DOM.patch_slots(root, state)
@@ -88,25 +87,30 @@ defmodule ArticleWeb.Components.ThemeToggle do
     <.beam_island
       id={@id}
       module={__MODULE__}
-      state={%{theme: "dark", theme_label: "☀ 亮色", accent: "violet", accent_label: "色板: violet"}}
-      class="inline-flex items-center gap-2"
+      state={%{theme: "light", theme_label: "暗色", accent: "violet", accent_label: "violet"}}
+      class="inline-flex items-center"
     >
-      <button
-        type="button"
-        beam-click="cycle_accent"
-        beam-text="accent_label"
-        class="fluent-btn rounded-lg bg-surface-container-high px-2.5 py-1 text-xs text-on-surface-variant"
-      >
-        色板: violet
-      </button>
-      <button
-        type="button"
-        beam-click="toggle_theme"
-        beam-text="theme_label"
-        class="fluent-btn rounded-lg bg-primary-container px-2.5 py-1 text-xs font-medium text-on-primary-container"
-      >
-        ☀ 亮色
-      </button>
+      <div class="fui-Segmented">
+        <button
+          type="button"
+          beam-click="cycle_accent"
+          class="fui-Segmented__item"
+          title="切换 Material 3 色板"
+        >
+          <span class="inline-block h-2.5 w-2.5 rounded-full bg-primary"></span>
+          <span beam-text="accent_label" class="capitalize">violet</span>
+        </button>
+        <button
+          type="button"
+          beam-click="toggle_theme"
+          beam-text="theme_label"
+          data-active="true"
+          class="fui-Segmented__item"
+          title="切换亮色 / 暗色模式"
+        >
+          暗色
+        </button>
+      </div>
     </.beam_island>
     """
   end

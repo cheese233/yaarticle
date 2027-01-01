@@ -12,6 +12,7 @@ defmodule ArticleWeb.AdminLive.Editor do
   use Phoenix.LiveView
 
   alias Article.{Cells, Markdown, Post, Store}
+  import ArticleWeb.Components.UI
 
   @impl true
   def mount(params, _session, socket) do
@@ -260,152 +261,119 @@ defmodule ArticleWeb.AdminLive.Editor do
   def render(assigns) do
     ~H"""
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2.5">
         <h1 class="text-xl font-bold text-on-surface">
           <%= if @is_new, do: "新建文章", else: "编辑文章" %>
         </h1>
-        <span :if={@notice} class="rounded-full bg-primary-container px-3 py-0.5 text-xs font-medium text-on-primary-container">
-          <%= @notice %>
-        </span>
+        <.f_badge :if={@notice} appearance="tint"><%= @notice %></.f_badge>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <div class="mat-well inline-flex rounded-lg p-0.5 text-xs">
-          <button
-            type="button"
-            phx-click="toggle_mode"
-            phx-value-mode="cells"
-            class={["rounded-md px-2.5 py-1", if(@mode == :cells, do: "bg-primary text-on-primary font-medium", else: "text-on-surface-variant")]}
-          >
+        <div class="fui-Segmented">
+          <button type="button" phx-click="toggle_mode" phx-value-mode="cells" data-active={to_string(@mode == :cells)} class="fui-Segmented__item">
             Livebook Cells
           </button>
-          <button
-            type="button"
-            phx-click="toggle_mode"
-            phx-value-mode="raw"
-            class={["rounded-md px-2.5 py-1", if(@mode == :raw, do: "bg-primary text-on-primary font-medium", else: "text-on-surface-variant")]}
-          >
+          <button type="button" phx-click="toggle_mode" phx-value-mode="raw" data-active={to_string(@mode == :raw)} class="fui-Segmented__item">
             Raw Markdown
           </button>
         </div>
 
-        <button
-          type="button"
-          phx-click="save"
-          phx-value-status="draft"
-          class="fluent-btn rounded-lg bg-surface-container-high px-3.5 py-1.5 text-xs font-medium text-on-surface"
-        >
+        <.f_button variant="secondary" size="small" phx-click="save" phx-value-status="draft">
           保存草稿
-        </button>
-        <button
-          type="button"
-          phx-click="save"
-          phx-value-status="published"
-          class="fluent-btn rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-on-primary"
-        >
+        </.f_button>
+        <.f_button variant="primary" size="small" phx-click="save" phx-value-status="published">
           发布文章
-        </button>
-        <.link
-          :if={not @is_new}
-          navigate={"/posts/#{@post.id}"}
-          class="fluent-btn rounded-lg bg-secondary-container/70 px-3 py-1.5 text-xs text-on-secondary-container"
-        >
+        </.f_button>
+        <.link :if={not @is_new} navigate={"/posts/#{@post.id}"} class="fui-Button fui-Button--tonal fui-Button--small">
           预览页面 ↗
         </.link>
       </div>
     </div>
 
     <!-- Article Metadata Bar -->
-    <form id="editor-meta-form" phx-change="update_meta" class="mat-well mb-6 grid gap-3 rounded-2xl p-4 md:grid-cols-2">
+    <form id="editor-meta-form" phx-change="update_meta" class="fui-Card mb-6 !grid gap-3 md:grid-cols-2">
       <div>
-        <label class="mb-1 block text-xs text-on-surface-variant">标题</label>
-        <input type="text" name="title" value={@title_input} placeholder="输入文章标题..." class="fluent-input w-full rounded-lg px-3 py-2 text-sm font-semibold" />
+        <label class="mb-1 block text-xs font-semibold text-on-surface-variant">标题</label>
+        <.f_input name="title" value={@title_input} placeholder="输入文章标题..." input_class="font-semibold" />
       </div>
       <div>
-        <label class="mb-1 block text-xs text-on-surface-variant">Slug（URL 路径）</label>
-        <input type="text" name="slug" value={@slug_input} placeholder="auto-generated-slug" class="fluent-input w-full rounded-lg px-3 py-2 font-mono text-sm" />
+        <label class="mb-1 block text-xs font-semibold text-on-surface-variant">Slug（URL 路径）</label>
+        <.f_input name="slug" value={@slug_input} placeholder="auto-generated-slug" input_class="font-mono" />
       </div>
       <div>
-        <label class="mb-1 block text-xs text-on-surface-variant">摘要</label>
-        <input type="text" name="summary" value={@summary_input} placeholder="一句话简介..." class="fluent-input w-full rounded-lg px-3 py-2 text-sm" />
+        <label class="mb-1 block text-xs font-semibold text-on-surface-variant">摘要</label>
+        <.f_input name="summary" value={@summary_input} placeholder="一句话简介..." />
       </div>
       <div>
-        <label class="mb-1 block text-xs text-on-surface-variant">标签（逗号分隔）</label>
-        <input type="text" name="tags" value={@tags_input} placeholder="elixir, phoenix, beamjs" class="fluent-input w-full rounded-lg px-3 py-2 text-sm" />
+        <label class="mb-1 block text-xs font-semibold text-on-surface-variant">标签（逗号分隔）</label>
+        <.f_input name="tags" value={@tags_input} placeholder="elixir, phoenix, beamjs" />
       </div>
     </form>
 
     <!-- Livebook-Style WYSIWYG Cells Mode -->
     <div :if={@mode == :cells} class="space-y-3">
       <div :for={{cell, idx} <- Enum.with_index(@cells)} class="group">
-        <div class="mat-well rounded-2xl p-4 transition hover:border-primary/40">
-          <div class="mb-2 flex items-center justify-between text-xs text-on-surface-variant">
-            <span class="font-mono font-semibold uppercase text-primary">
+        <div class="fui-Card !p-4">
+          <div class="flex items-center justify-between text-xs text-on-surface-variant">
+            <.f_badge appearance="secondary" shape="rounded">
               <%= cell.type %><%= if cell.component != "", do: " · <.#{cell.component}>" %><%= if cell.lang != "", do: " · #{cell.lang}" %>
-            </span>
-            <div class="flex items-center gap-1.5">
-              <button
-                :if={not cell.editing}
-                type="button"
-                phx-click="edit_cell"
-                phx-value-id={cell.id}
-                class="rounded-md bg-surface-container-high px-2 py-0.5 hover:text-on-surface"
-              >
+            </.f_badge>
+            <div class="flex items-center gap-1">
+              <.f_button :if={not cell.editing} variant="subtle" size="small" phx-click="edit_cell" phx-value-id={cell.id}>
                 编辑
-              </button>
-              <button
-                :if={cell.editing}
-                type="button"
-                phx-click="done_cell"
-                phx-value-id={cell.id}
-                class="rounded-md bg-primary-container px-2 py-0.5 font-medium text-on-primary-container"
-              >
+              </.f_button>
+              <.f_button :if={cell.editing} variant="tonal" size="small" phx-click="done_cell" phx-value-id={cell.id}>
                 完成预览
-              </button>
-              <button type="button" phx-click="move_cell" phx-value-idx={idx} phx-value-dir="up" class="rounded-md px-1.5 py-0.5 hover:bg-surface-container-high">↑</button>
-              <button type="button" phx-click="move_cell" phx-value-idx={idx} phx-value-dir="down" class="rounded-md px-1.5 py-0.5 hover:bg-surface-container-high">↓</button>
-              <button type="button" phx-click="delete_cell" phx-value-id={cell.id} class="rounded-md px-1.5 py-0.5 text-tertiary hover:bg-tertiary-container/40">✕</button>
+              </.f_button>
+              <.f_button variant="subtle" size="small" phx-click="move_cell" phx-value-idx={idx} phx-value-dir="up">↑</.f_button>
+              <.f_button variant="subtle" size="small" phx-click="move_cell" phx-value-idx={idx} phx-value-dir="down">↓</.f_button>
+              <.f_button variant="danger" size="small" phx-click="delete_cell" phx-value-id={cell.id}>✕</.f_button>
             </div>
           </div>
 
           <!-- Editing Form -->
-          <form :if={cell.editing} id={"cell-form-#{cell.id}"} phx-change="update_cell" class="space-y-2">
+          <form :if={cell.editing} id={"cell-form-#{cell.id}"} phx-change="update_cell" class="space-y-2.5">
             <input type="hidden" name="cell_id" value={cell.id} />
 
             <div :if={cell.type == "code"} class="flex items-center gap-2">
-              <label class="text-xs text-on-surface-variant">语言:</label>
-              <select name="lang" class="fluent-input rounded-md px-2 py-1 text-xs">
-                <option value="elixir" selected={cell.lang == "elixir"}>elixir</option>
-                <option value="heex" selected={cell.lang == "heex"}>heex</option>
-                <option value="bash" selected={cell.lang == "bash"}>bash</option>
-                <option value="json" selected={cell.lang == "json"}>json</option>
-              </select>
+              <label class="text-xs font-medium text-on-surface-variant">语言:</label>
+              <div class="fui-Input !w-auto">
+                <select name="lang" class="fui-Input__input !py-1 text-xs">
+                  <option value="elixir" selected={cell.lang == "elixir"}>elixir</option>
+                  <option value="heex" selected={cell.lang == "heex"}>heex</option>
+                  <option value="bash" selected={cell.lang == "bash"}>bash</option>
+                  <option value="json" selected={cell.lang == "json"}>json</option>
+                </select>
+              </div>
             </div>
 
             <div :if={cell.type == "component" and cell.component == "callout"} class="grid gap-2 sm:grid-cols-2">
-              <select name="attr_type" class="fluent-input rounded-lg px-2.5 py-1.5 text-xs">
-                <option value="tip" selected={cell.attrs["type"] == "tip"}>tip</option>
-                <option value="info" selected={cell.attrs["type"] == "info"}>info</option>
-                <option value="warning" selected={cell.attrs["type"] == "warning"}>warning</option>
-              </select>
-              <input type="text" name="attr_title" value={cell.attrs["title"] || ""} placeholder="Callout 标题" class="fluent-input rounded-lg px-2.5 py-1.5 text-xs" />
+              <div class="fui-Input">
+                <select name="attr_type" class="fui-Input__input text-xs">
+                  <option value="tip" selected={cell.attrs["type"] == "tip"}>tip</option>
+                  <option value="info" selected={cell.attrs["type"] == "info"}>info</option>
+                  <option value="warning" selected={cell.attrs["type"] == "warning"}>warning</option>
+                </select>
+              </div>
+              <.f_input name="attr_title" value={cell.attrs["title"] || ""} placeholder="Callout 标题" input_class="text-xs" />
             </div>
 
             <div :if={cell.type == "component" and cell.component == "like_button"}>
-              <input type="text" name="attr_slug" value={cell.attrs["slug"] || @slug_input} placeholder="文章 Slug" class="fluent-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs" />
+              <.f_input name="attr_slug" value={cell.attrs["slug"] || @slug_input} placeholder="文章 Slug" input_class="font-mono text-xs" />
             </div>
 
             <div :if={cell.type == "component" and cell.component == "elixir_repl"}>
-              <textarea name="attr_initial_code" rows="3" class="fluent-input w-full rounded-lg p-2.5 font-mono text-xs" placeholder="初始 Elixir 代码..."><%= cell.attrs["initial_code"] || "" %></textarea>
+              <.f_textarea name="attr_initial_code" value={cell.attrs["initial_code"] || ""} rows={3} placeholder="初始 Elixir 代码..." input_class="font-mono text-xs" />
             </div>
 
-            <textarea
+            <.f_textarea
               :if={cell.type in ["markdown", "code"] or cell.component == "callout"}
               name="content"
+              value={cell.content}
               rows={max(3, length(String.split(cell.content, "\n")) + 1)}
-              class="fluent-input w-full rounded-lg p-3 font-mono text-sm"
               placeholder={if cell.type == "markdown", do: "输入 Markdown 内容...", else: "输入代码..."}
-            ><%= cell.content %></textarea>
+              input_class="font-mono text-xs"
+            />
           </form>
 
           <!-- WYSIWYG Rendered Preview (click to edit!) -->
@@ -413,55 +381,45 @@ defmodule ArticleWeb.AdminLive.Editor do
             :if={not cell.editing}
             phx-click="edit_cell"
             phx-value-id={cell.id}
-            class="article-prose cursor-text rounded-xl p-2 transition hover:bg-surface-container-high/30"
+            class="article-prose cursor-text rounded-md p-2 transition hover:bg-surface-container-low"
           >
             <%= Phoenix.HTML.raw(preview_cell_html(cell)) %>
           </div>
         </div>
 
         <!-- Between-cell insert bar (Livebook style) -->
-        <div class="mt-2 flex flex-wrap items-center justify-center gap-2 opacity-70 transition group-hover:opacity-100">
-          <button type="button" phx-click="add_cell" phx-value-kind="markdown" phx-value-after={idx} class="rounded-full bg-surface-container-high px-3 py-1 text-xs text-on-surface-variant hover:text-on-surface">
-            + Markdown
-          </button>
-          <button type="button" phx-click="add_cell" phx-value-kind="code" phx-value-after={idx} class="rounded-full bg-surface-container-high px-3 py-1 text-xs text-on-surface-variant hover:text-on-surface">
-            + Code
-          </button>
-          <button type="button" phx-click="add_cell" phx-value-kind="component" phx-value-component="callout" phx-value-after={idx} class="rounded-full bg-primary-container/60 px-3 py-1 text-xs text-on-primary-container">
-            + Callout
-          </button>
-          <button type="button" phx-click="add_cell" phx-value-kind="component" phx-value-component="elixir_repl" phx-value-after={idx} class="rounded-full bg-primary-container/60 px-3 py-1 text-xs text-on-primary-container">
-            + Elixir REPL
-          </button>
-          <button type="button" phx-click="add_cell" phx-value-kind="component" phx-value-component="like_button" phx-value-after={idx} class="rounded-full bg-primary-container/60 px-3 py-1 text-xs text-on-primary-container">
-            + Like Button
-          </button>
+        <div class="mt-2 flex flex-wrap items-center justify-center gap-1.5 opacity-75 transition group-hover:opacity-100">
+          <.f_button variant="subtle" size="small" phx-click="add_cell" phx-value-kind="markdown" phx-value-after={idx}>+ Markdown</.f_button>
+          <.f_button variant="subtle" size="small" phx-click="add_cell" phx-value-kind="code" phx-value-after={idx}>+ Code</.f_button>
+          <.f_button variant="tonal" size="small" phx-click="add_cell" phx-value-kind="component" phx-value-component="callout" phx-value-after={idx}>+ Callout</.f_button>
+          <.f_button variant="tonal" size="small" phx-click="add_cell" phx-value-kind="component" phx-value-component="elixir_repl" phx-value-after={idx}>+ Elixir REPL</.f_button>
+          <.f_button variant="tonal" size="small" phx-click="add_cell" phx-value-kind="component" phx-value-component="like_button" phx-value-after={idx}>+ Like Button</.f_button>
         </div>
       </div>
     </div>
 
     <!-- Raw Markdown Mode -->
     <div :if={@mode == :raw} class="grid gap-4 lg:grid-cols-2">
-      <form id="editor-raw-form" phx-change="update_raw" class="mat-well rounded-2xl p-4">
-        <div class="mb-2 text-xs font-semibold text-on-surface-variant">Raw Markdown + HEEx</div>
-        <textarea name="body" rows="22" class="fluent-input w-full rounded-xl p-3 font-mono text-sm"><%= @raw_body %></textarea>
+      <form id="editor-raw-form" phx-change="update_raw" class="fui-Card !p-4">
+        <div class="text-xs font-semibold text-on-surface-variant">Raw Markdown + HEEx</div>
+        <.f_textarea name="body" value={@raw_body} rows={22} input_class="font-mono text-xs" />
       </form>
-      <div class="mat-well article-prose rounded-2xl p-5">
-        <div class="mb-2 text-xs font-semibold text-on-surface-variant">实时预览</div>
+      <div class="fui-Card article-prose !p-5">
+        <div class="text-xs font-semibold text-on-surface-variant">实时预览</div>
         <%= Phoenix.HTML.raw(Markdown.render(@raw_body).html) %>
       </div>
     </div>
 
     <!-- Image Attachment Upload (CouchDB Attachment) -->
-    <form id="editor-upload-form" phx-submit="upload_image" phx-change="validate_upload" class="mat-well mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+    <form id="editor-upload-form" phx-submit="upload_image" phx-change="validate_upload" class="mat-well mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg p-4">
       <div class="text-xs text-on-surface-variant">
         <span class="font-semibold text-on-surface">文章配图附件</span>（直存 CouchDB Attachment）
       </div>
       <div class="flex items-center gap-3">
         <.live_file_input upload={@uploads.image} class="text-xs" />
-        <button type="submit" class="fluent-btn rounded-lg bg-secondary-container px-3 py-1.5 text-xs font-medium text-on-secondary-container">
+        <.f_button variant="tonal" size="small" type="submit">
           上传并插入
-        </button>
+        </.f_button>
       </div>
     </form>
     """

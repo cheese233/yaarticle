@@ -1,11 +1,11 @@
 defmodule ArticleWeb.Components.ElixirRepl do
   @moduledoc """
   Embeddable interactive Elixir REPL component (`<.elixir_repl initial_code="..." />`)
-  running `Code.eval_string/2` in the browser BEAM VM with persistent bindings
-  and `try/catch` error safety.
+  styled with Tokamak Well + Fluent UI 2 Input/Button primitives.
   """
 
   use BeamJS.Phoenix.Component
+  import ArticleWeb.Components.UI
 
   defclient handle_event("update_code", params, state) do
     map_put(state, :code, map_get(params, :value, ""))
@@ -60,39 +60,41 @@ defmodule ArticleWeb.Components.ElixirRepl do
       id={@island_id}
       module={__MODULE__}
       state={%{code: @initial_code, step: 1, bindings: [], bindings_text: "[]", output: ""}}
-      class="my-5 block"
+      class="my-4 block"
     >
-      <div class="mat-well rounded-xl p-4">
-        <div class="mb-2 flex items-center justify-between text-xs text-on-surface-variant">
-          <span class="font-semibold text-primary">✦ Elixir Live REPL (BeamJS)</span>
-          <span>Bindings: <code beam-text="bindings_text" class="font-mono">[]</code></span>
+      <div class="mat-well rounded-lg p-3.5 space-y-2.5">
+        <div class="flex items-center justify-between text-xs text-on-surface-variant">
+          <div class="inline-flex items-center gap-1.5 font-semibold text-on-surface">
+            <.f_icon name="sparkle" class="h-3.5 w-3.5 text-primary" />
+            <span>Elixir Live REPL</span>
+            <.f_badge appearance="subtle" shape="rounded">BeamJS</.f_badge>
+          </div>
+          <span>Bindings: <code beam-text="bindings_text" class="font-mono text-primary">[]</code></span>
         </div>
-        <textarea
+
+        <.f_textarea
+          name="repl_code"
+          value={@initial_code}
+          rows={3}
+          placeholder="输入 Elixir 表达式..."
+          input_class="font-mono text-xs"
           beam-input="update_code"
           beam-value="code"
-          rows="3"
-          class="fluent-input mb-2.5 w-full rounded-lg p-2.5 font-mono text-sm"
-          placeholder="输入 Elixir 表达式..."
-        ><%= @initial_code %></textarea>
+        />
+
         <div class="flex items-center gap-2">
-          <button
-            type="button"
-            beam-click="run"
-            class="fluent-btn rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-on-primary"
-          >
-            ▶ Run Eval
-          </button>
-          <button
-            type="button"
-            beam-click="reset"
-            class="fluent-btn rounded-lg bg-surface-container-high px-3 py-1.5 text-xs text-on-surface"
-          >
-            Reset
-          </button>
+          <.f_button variant="primary" size="small" beam-click="run">
+            <.f_icon name="play" class="h-3 w-3" />
+            <span>运行求值</span>
+          </.f_button>
+          <.f_button variant="secondary" size="small" beam-click="reset">
+            重置
+          </.f_button>
         </div>
+
         <pre
           beam-text="output"
-          class="mt-3 max-h-48 min-h-14 overflow-y-auto whitespace-pre-wrap rounded-lg bg-surface-container-lowest p-3 font-mono text-xs text-on-surface"
+          class="!my-0 max-h-44 min-h-12 overflow-y-auto whitespace-pre-wrap rounded-md border border-outline-variant/40 bg-surface-container-lowest p-2.5 font-mono text-xs text-on-surface"
         ></pre>
       </div>
     </.beam_island>

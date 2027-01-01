@@ -27,6 +27,7 @@ defmodule ArticleWeb.Router do
       layout: {ArticleWeb.Layouts, :app} do
       live "/", BlogLive.Index, :index
       live "/posts/:slug", BlogLive.Show, :show
+      live "/ui", UiLive, :index
     end
   end
 

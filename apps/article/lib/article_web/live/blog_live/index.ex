@@ -2,6 +2,7 @@ defmodule ArticleWeb.BlogLive.Index do
   use Phoenix.LiveView
 
   alias Article.Store
+  import ArticleWeb.Components.UI
 
   @impl true
   def mount(_params, _session, socket) do
@@ -52,82 +53,82 @@ defmodule ArticleWeb.BlogLive.Index do
   def render(assigns) do
     ~H"""
     <section class="mb-8">
-      <div class="mat-well rounded-2xl p-6 md:p-8">
-        <div class="mb-2 inline-flex items-center gap-2 rounded-full bg-primary-container/70 px-3 py-1 text-xs font-medium text-on-primary-container">
-          <span>✦</span>
-          <span>Phoenix LiveView + BeamJS · 0 Hand-Written App JS</span>
+      <div class="fui-Card !p-6 md:!p-8">
+        <div class="flex flex-wrap items-center gap-2">
+          <.f_badge appearance="tint">Phoenix LiveView + BeamJS</.f_badge>
+          <.f_badge appearance="secondary">Material 3 + Fluent UI 2 + Tokamak</.f_badge>
         </div>
-        <h1 class="mb-2 text-3xl font-bold tracking-tight text-on-surface md:text-4xl">
-          YaArticle 个人博客
-        </h1>
-        <p class="max-w-2xl text-sm leading-relaxed text-on-surface-variant">
-          Tokamak 四层材质 + Fluent 2 几何质感 + Material 3 Expressive 色板。每篇文章都支持内嵌可运行的浏览器端 Elixir Actor 与同构 `defserver` 服务端动作。
-        </p>
 
-        <div class="mt-5 flex flex-wrap items-center gap-3">
+        <div>
+          <h1 class="text-2xl font-bold tracking-tight text-on-surface md:text-3xl">
+            YaArticle 个人博客
+          </h1>
+          <p class="mt-1.5 max-w-2xl text-sm leading-relaxed text-on-surface-variant">
+            零手写业务 JS 的交互式文章系统：采用 Material 3 官方色阶、Fluent UI 2 控件规范与 KDE Tokamak 材质分层。每篇文章均可嵌入可运行的浏览器端 Elixir Actor 与 <code class="rounded bg-surface-container-high px-1 py-0.5 text-xs text-primary">defserver</code> 服务端动作。
+          </p>
+        </div>
+
+        <div class="mat-well mt-2 flex flex-wrap items-center gap-3 rounded-lg p-3">
           <form id="blog-search-form" phx-change="search" class="flex-1 min-w-52">
-            <input
+            <.f_input
               type="search"
               name="q"
               value={@query}
               phx-debounce="200"
               placeholder="实时搜索文章标题、摘要或正文..."
-              class="fluent-input w-full rounded-xl px-3.5 py-2 text-sm"
-            />
+            >
+              <:before><.f_icon name="search" class="h-3.5 w-3.5" /></:before>
+            </.f_input>
           </form>
 
           <div class="flex flex-wrap items-center gap-1.5">
-            <button
+            <.f_tag
               :for={tag <- @tags}
-              type="button"
+              selected={@selected_tag == tag}
               phx-click="filter_tag"
               phx-value-tag={tag}
-              class={[
-                "fluent-btn rounded-full px-3 py-1 text-xs font-medium transition",
-                if(@selected_tag == tag,
-                  do: "bg-primary text-on-primary",
-                  else: "bg-surface-container-high text-on-surface-variant hover:text-on-surface"
-                )
-              ]}
             >
               #<%= tag %>
-            </button>
+            </.f_tag>
           </div>
         </div>
       </div>
     </section>
 
     <section class="grid gap-4">
-      <div :if={@posts == []} class="mat-well rounded-2xl p-10 text-center text-sm text-on-surface-variant">
+      <div :if={@posts == []} class="mat-well rounded-lg p-10 text-center text-sm text-on-surface-variant">
         没有找到匹配的文章。
       </div>
 
       <.link
         :for={post <- @posts}
         navigate={"/posts/#{post.id}"}
-        class="mat-well group block rounded-2xl p-6 transition hover:-translate-y-0.5 hover:border-primary/50"
+        class="fui-Card fui-Card--interactive group !p-5"
       >
-        <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant">
-          <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant">
+          <div class="inline-flex items-center gap-2">
             <span><%= String.slice(post.published_at || post.updated_at || "", 0, 10) %></span>
             <span>·</span>
-            <span>♥ <%= post.likes || 0 %></span>
-          </div>
-          <div class="flex flex-wrap gap-1.5">
-            <span
-              :for={tag <- post.tags}
-              class="rounded-md bg-secondary-container/60 px-2 py-0.5 text-xs text-on-secondary-container"
-            >
-              #<%= tag %>
+            <span class="inline-flex items-center gap-1">
+              <.f_icon name="heart" class="h-3 w-3 text-primary" />
+              <%= post.likes || 0 %>
             </span>
           </div>
+          <div class="flex flex-wrap gap-1.5">
+            <.f_badge :for={tag <- post.tags} appearance="secondary" shape="rounded">
+              #<%= tag %>
+            </.f_badge>
+          </div>
         </div>
-        <h2 class="mb-2 text-xl font-bold text-on-surface transition group-hover:text-primary">
-          <%= post.title %>
-        </h2>
-        <p class="text-sm leading-relaxed text-on-surface-variant">
-          <%= post.summary %>
-        </p>
+
+        <div>
+          <h2 class="text-lg font-semibold text-on-surface transition group-hover:text-primary">
+            <%= post.title %>
+          </h2>
+          <p class="mt-1 text-sm leading-relaxed text-on-surface-variant">
+            <%= post.summary %>
+          </p>
+        </div>
       </.link>
     </section>
     """
