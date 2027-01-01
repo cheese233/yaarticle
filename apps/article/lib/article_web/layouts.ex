@@ -42,14 +42,15 @@ defmodule ArticleWeb.Layouts do
     ~H"""
     <div class="min-h-screen flex flex-col">
       <header class="mat-frost sticky top-0 z-40 border-b">
-        <div class="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
+        <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <div class="flex items-center gap-6">
             <.link navigate="/" class="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-on-surface no-underline">
               <span class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-on-primary shadow-sm">λ</span>
-              <span>YaArticle</span>
+              <span class="hidden sm:inline">YaArticle</span>
             </.link>
-            <nav class="flex items-center gap-1" aria-label="主导航">
-              <.link navigate="/" class="fui-Tab" data-selected={to_string(@current_path == "/")}>
+
+            <nav class="flex items-center gap-0.5" aria-label="主导航">
+              <.link navigate="/" class="fui-Tab" data-selected={to_string(@current_path == "/" or String.starts_with?(@current_path || "", "/posts/"))}>
                 文章
               </.link>
               <.link navigate="/ui" class="fui-Tab" data-selected={to_string(@current_path == "/ui")}>
@@ -59,7 +60,7 @@ defmodule ArticleWeb.Layouts do
                 RSS
               </a>
               <.link navigate="/admin" class="fui-Tab" data-selected={to_string(String.starts_with?(@current_path || "", "/admin"))}>
-                CMS 后台
+                Studio
               </.link>
             </nav>
           </div>
@@ -68,12 +69,26 @@ defmodule ArticleWeb.Layouts do
         </div>
       </header>
 
-      <main class="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">
+      <main class="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
         <%= @inner_content %>
       </main>
 
-      <footer class="border-t border-outline-variant/40 py-6 text-center text-xs text-on-surface-variant">
-        YaArticle · Phoenix LiveView + BeamJS · Material 3 + Fluent UI 2 + Tokamak · Store: <%= Article.Store.adapter_name() %>
+      <footer class="border-t border-outline-variant/35 py-6">
+        <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-on-surface-variant sm:px-6">
+          <div class="flex items-center gap-2">
+            <span class="font-semibold text-on-surface">YaArticle</span>
+            <span>·</span>
+            <span>Phoenix LiveView + BeamJS</span>
+            <span>·</span>
+            <span class="fui-Badge fui-Badge--subtle fui-Badge--rounded">Store: <%= Article.Store.adapter_name() %></span>
+          </div>
+          <div class="flex items-center gap-4">
+            <.link navigate="/ui" class="text-on-surface-variant no-underline hover:text-primary">组件库</.link>
+            <a href="/rss.xml" class="text-on-surface-variant no-underline hover:text-primary">RSS</a>
+            <a href="/sitemap.xml" class="text-on-surface-variant no-underline hover:text-primary">Sitemap</a>
+            <.link navigate="/admin" class="text-on-surface-variant no-underline hover:text-primary">Studio</.link>
+          </div>
+        </div>
       </footer>
     </div>
     """
@@ -83,13 +98,13 @@ defmodule ArticleWeb.Layouts do
     ~H"""
     <div class="min-h-screen flex flex-col">
       <header class="mat-frost sticky top-0 z-40 border-b">
-        <div class="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
+        <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
           <div class="flex items-center gap-6">
             <.link navigate="/admin" class="flex items-center gap-2.5 text-sm font-semibold text-on-surface no-underline">
-              <span class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-on-primary shadow-sm">CMS</span>
+              <span class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-on-primary shadow-sm">λ</span>
               <span>YaArticle Studio</span>
             </.link>
-            <nav class="flex items-center gap-1" aria-label="后台导航">
+            <nav class="flex items-center gap-0.5" aria-label="后台导航">
               <.link navigate="/admin" class="fui-Tab" data-selected={to_string(@current_path == "/admin")}>
                 文章管理
               </.link>
@@ -108,14 +123,14 @@ defmodule ArticleWeb.Layouts do
               <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
               <input type="hidden" name="_method" value="delete" />
               <button type="submit" class="fui-Button fui-Button--subtle fui-Button--small">
-                退出登录
+                退出
               </button>
             </form>
           </div>
         </div>
       </header>
 
-      <main class="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+      <main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
         <%= @inner_content %>
       </main>
     </div>
