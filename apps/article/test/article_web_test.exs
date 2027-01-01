@@ -19,6 +19,15 @@ defmodule ArticleWebTest do
     assert conn.resp_body =~ "repl-input"
   end
 
+  test "GET /favicon.ico returns clean 404 without crashing" do
+    conn =
+      conn(:get, "/favicon.ico")
+      |> ArticleWeb.Endpoint.call(ArticleWeb.Endpoint.init([]))
+
+    assert conn.status == 404
+    assert conn.resp_body == "Not Found"
+  end
+
   test "ArticleWeb.Endpoint serves BeamJS.Phoenix.Channel for remote Code.eval_string" do
     {:ok, _, socket} =
       socket(BeamJS.Phoenix.Socket, nil, %{})

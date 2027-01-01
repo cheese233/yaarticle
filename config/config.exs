@@ -7,7 +7,7 @@ config :article, ArticleWeb.Endpoint,
   pubsub_server: Article.PubSub,
   secret_key_base:
     "beam_js_article_dev_secret_key_base_0123456789abcdef0123456789abcdef",
-  render_errors: [formats: [html: Phoenix.Controller], layout: false],
+  render_errors: [formats: [html: ArticleWeb.ErrorHTML], layout: false],
   live_view: [signing_salt: "beam_js_lv"]
 
 config :beam_js_phoenix,
