@@ -1,4 +1,4 @@
-import { BeamExtension, BeamVM, createMinimalVM } from "@beam-js/runtime";
+import { BeamExtension, BeamVM, createVM } from "@beam-js/runtime";
 import { PhoenixChannelLike, createPhoenixEvalExtension } from "./extension.js";
 import { loadEstreeAst } from "./loader.js";
 
@@ -48,7 +48,7 @@ export function createBeamJSHook(options: CreateBeamJSHookOptions) {
 
       const channel = socket.channel(topic, {});
       channel.join().receive("ok", async () => {
-        const vm = createMinimalVM({
+        const vm = createVM({
           extensions: [
             createPhoenixEvalExtension({
               channel,

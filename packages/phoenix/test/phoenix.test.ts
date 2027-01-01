@@ -6,10 +6,10 @@ import { pathToFileURL } from "node:url";
 import {
   BeamExtension,
   atom,
-  createMinimalVM,
   createVM,
   eqExact,
   list,
+  registerCoreBifs,
   tuple
 } from "@beam-js/runtime";
 import { JSDOM } from "jsdom";
@@ -130,7 +130,7 @@ describe("@beam-js/runtime BIF extensions & @beam-js/phoenix remote Code.eval_st
       }
     };
 
-    const vm = createVM({ extensions: [customExt] });
+    const vm = createVM({ extensions: [registerCoreBifs, customExt] });
     expect(vm.hasExtension("custom-math-ext")).toBe(true);
     expect(await vm.run("erlang", "triple", [14])).toBe(42);
     // Existing :erlang BIFs remain intact
@@ -162,7 +162,7 @@ describe("@beam-js/runtime BIF extensions & @beam-js/phoenix remote Code.eval_st
 
     const channel = createLocalPhoenixChannelBridge();
     // Use createMinimalVM() + native ESM runtimeImport URL (zero importmap, zero pre-registered BIFs!)
-    const vm = createMinimalVM({
+    const vm = createVM({
       extensions: [
         createPhoenixEvalExtension({
           channel,

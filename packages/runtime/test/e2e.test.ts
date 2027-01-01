@@ -8,7 +8,7 @@ import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   binaryToString,
-  createMinimalVM,
+  createVM,
   eqExact,
   list,
   tuple,
@@ -102,7 +102,7 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E"
     );
 
     const mod = await import(modUrl);
-    const res = await mod.start(createMinimalVM());
+    const res = await mod.start(createVM());
     expect(
       eqExact(
         res,
@@ -156,7 +156,7 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E"
     );
 
     const mod = await import(modUrl);
-    const res = await mod.start(createMinimalVM());
+    const res = await mod.start(createVM());
     expect(eqExact(res, tuple(42, atom("timeout_ok")))).toBe(true);
   });
 
@@ -198,7 +198,7 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E"
       );
 
       const mod = await import(modUrl);
-      const vm = createMinimalVM();
+      const vm = createVM();
       const actorPid = await mod.start(vm);
 
       const btn = dom.window.document.getElementById("inc")!;

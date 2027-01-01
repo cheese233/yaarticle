@@ -1,5 +1,3 @@
-import { registerCoreBifs } from "./bifs.js";
-import { registerJsFfi } from "./js_ffi.js";
 import { BeamExtension, BeamVM } from "./vm.js";
 
 export * from "./terms.js";
@@ -13,25 +11,11 @@ export interface CreateVMOptions {
 }
 
 /**
- * Creates a full BeamVM with all core Erlang BIFs and JS FFI pre-registered.
+ * Creates a tree-shakeable BeamVM with zero pre-registered BIFs.
+ * AOT-compiled modules (including remote `Code.eval_string`) register only the
+ * exact BIFs they statically use.
  */
 export function createVM(options: CreateVMOptions = {}): BeamVM {
-  const vm = new BeamVM();
-  registerCoreBifs(vm);
-  registerJsFfi(vm);
-  if (options.extensions) {
-    for (const ext of options.extensions) {
-      vm.extend(ext);
-    }
-  }
-  return vm;
-}
-
-/**
- * Creates a bare, tree-shakeable BeamVM with zero pre-registered BIFs.
- * AOT-compiled modules register only the exact BIFs they statically use.
- */
-export function createMinimalVM(options: CreateVMOptions = {}): BeamVM {
   const vm = new BeamVM();
   if (options.extensions) {
     for (const ext of options.extensions) {

@@ -20,6 +20,8 @@ import {
   listToArray,
   mapGet,
   mapPut,
+  registerCoreBifs,
+  registerJsFfi,
   tailCall,
   toJs,
   tuple
@@ -107,15 +109,15 @@ describe("@beam-js/runtime scheduler & trampoline", () => {
 
 describe("@beam-js/runtime core BIFs & JS FFI", () => {
   it("executes erlang, maps, and lists BIFs", async () => {
-    const vm = createVM();
+    const vm = createVM({ extensions: [registerCoreBifs] });
     expect(await vm.run("erlang", "+", [20, 22])).toBe(42);
     expect(await vm.run("erlang", "not", [ATOM_TRUE])).toBe(ATOM_FALSE);
     const rev = await vm.run("lists", "reverse", [list(1, 2, 3)]);
     expect(listToArray(rev)).toEqual([3, 2, 1]);
   });
 
-  it("auto-registers JS FFI in createVM and supports get/set/call/await", async () => {
-    const vm = createVM();
+  it("supports JS FFI get/set/call/await when registered", async () => {
+    const vm = createVM({ extensions: [registerJsFfi] });
     expect(vm.hasFunction("beam_js_ffi", "global", 0)).toBe(true);
 
     const obj = {

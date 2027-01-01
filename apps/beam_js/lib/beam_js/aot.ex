@@ -17,7 +17,7 @@ defmodule BeamJS.AOT do
                      "binary",
                      "compareTerm",
                      "cons",
-                     "createMinimalVM",
+                     "createVM",
                      "eq",
                      "eqExact",
                      "float",
@@ -143,7 +143,7 @@ defmodule BeamJS.AOT do
               E.fn_decl(
                 "start",
                 [
-                  E.assign_pattern(E.id("vm"), E.call(E.id("createMinimalVM"), [])),
+                  E.assign_pattern(E.id("vm"), E.call(E.id("createVM"), [])),
                   E.assign_pattern(E.id("args"), E.array([]))
                 ],
                 [
