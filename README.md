@@ -30,8 +30,13 @@ pnpm install
 mix deps.get
 
 # 2. (Optional) Start CouchDB 3 for persistent storage
+# On Windows with WSL 2.9.3+ (no Docker Desktop required, using wslc):
+wslc run -d --name yaarticle-couchdb -p 5984:5984 \
+  -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=admin \
+  -v yaarticle-couchdb-data:/opt/couchdb/data couchdb:3
+# Or with Docker Compose:
 docker compose up -d
-# Set ARTICLE_STORE=couchdb COUCHDB_URL=http://admin:admin@localhost:5984/yaarticle
+# Then run with: ARTICLE_STORE=couchdb COUCHDB_URL=http://admin:admin@127.0.0.1:5984/yaarticle
 
 # 3. Build all JS packages & UnoCSS assets
 pnpm build

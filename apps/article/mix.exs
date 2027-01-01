@@ -18,7 +18,7 @@ defmodule Article.MixProject do
   def application do
     [
       mod: {Article.Application, []},
-      extra_applications: [:logger]
+      extra_applications: [:logger, :inets, :ssl]
     ]
   end
 

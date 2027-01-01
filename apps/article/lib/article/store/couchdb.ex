@@ -10,14 +10,27 @@ defmodule Article.Store.CouchDB do
   alias Article.Post
 
   defp base_url do
-    url = System.get_env("COUCHDB_URL") || Application.get_env(:article, :couchdb_url, "http://admin:password@localhost:5984")
-    db = System.get_env("COUCHDB_DB") || Application.get_env(:article, :couchdb_db, "yaarticle")
-    {String.trim_trailing(url, "/"), db}
+    raw =
+      System.get_env("COUCHDB_URL") ||
+        Application.get_env(:article, :couchdb_url, "http://admin:admin@127.0.0.1:5984")
+
+    uri = URI.parse(String.trim_trailing(raw, "/"))
+
+    case uri.path do
+      path when is_binary(path) and path not in ["", "/"] ->
+        db = String.trim_leading(path, "/")
+        base = URI.to_string(%{uri | path: nil})
+        {base, db}
+
+      _ ->
+        db = System.get_env("COUCHDB_DB") || Application.get_env(:article, :couchdb_db, "yaarticle")
+        {URI.to_string(%{uri | path: nil}), db}
+    end
   end
 
   def ensure_db! do
     {base, db} = base_url()
-    _ = request(:put, "#{base}/#{db}", nil, "application/json")
+    _ = request(:put, "#{base}/#{db}", "", "application/json")
     :ok
   end
 
@@ -169,9 +182,15 @@ defmodule Article.Store.CouchDB do
     char_url = String.to_charlist(clean_url)
 
     req =
-      case body do
-        nil -> {char_url, headers}
-        bin -> {char_url, headers, String.to_charlist(content_type), bin}
+      case {method, body} do
+        {m, nil} when m in [:put, :post, :patch] ->
+          {char_url, headers, String.to_charlist(content_type), ""}
+
+        {_, nil} ->
+          {char_url, headers}
+
+        {_, bin} ->
+          {char_url, headers, String.to_charlist(content_type), bin}
       end
 
     case :httpc.request(method, req, [timeout: 5000], body_format: :binary) do
