@@ -906,7 +906,7 @@ export function registerAll(vm) {
       }
     }
 ,
-    "log/1": async (vm, proc, args) => {
+    "make_ref/0": async (vm, proc, args) => {
       const x = [...args];
       const y = [];
       const fr = [];
@@ -914,26 +914,8 @@ export function registerAll(vm) {
       while (true) {
         switch (pc) {
         case 99:
-          throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.log/1");
-        case 100:
-          return B.tailCall("beam_js_ffi", "console_log", 1, [x[0]]);
-
-          default:
-            throw new Error("Invalid BEAM label " + pc + " in Elixir.BeamJS.Kernel.log/1");
-        }
-      }
-    }
-,
-    "make_ref/0": async (vm, proc, args) => {
-      const x = [...args];
-      const y = [];
-      const fr = [];
-      let pc = 102;
-      while (true) {
-        switch (pc) {
-        case 101:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.make_ref/0");
-        case 102:
+        case 100:
           return B.tailCall("erlang", "make_ref", 0, []);
 
           default:
@@ -946,12 +928,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 104;
+      let pc = 102;
       while (true) {
         switch (pc) {
-        case 103:
+        case 101:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.map_delete/2");
-        case 104:
+        case 102:
           [x[0], x[1]] = [x[1], x[0]];
           return B.tailCall("maps", "remove", 2, [x[0], x[1]]);
 
@@ -965,19 +947,19 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 106;
+      let pc = 104;
       while (true) {
         switch (pc) {
-        case 105:
+        case 103:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.map_get/3");
-        case 106:
-          if (!(B.isMap(x[0]))) { pc = 108; continue; }
-          { const _gm = x[0]; if (!B.isMap(_gm)) { pc = 107; continue; } { const _mv = B.mapGet(_gm, x[1]); if (_mv === undefined) { pc = 107; continue; } x[0] = _mv; } }
+        case 104:
+          if (!(B.isMap(x[0]))) { pc = 106; continue; }
+          { const _gm = x[0]; if (!B.isMap(_gm)) { pc = 105; continue; } { const _mv = B.mapGet(_gm, x[1]); if (_mv === undefined) { pc = 105; continue; } x[0] = _mv; } }
           return x[0];
-        case 107:
+        case 105:
           x[0] = x[2];
           return x[0];
-        case 108:
+        case 106:
           x[0] = B.tuple(B.atom("badmap"), x[0]);
           return B.tailCall("erlang", "error", 1, [x[0]]);
 
@@ -991,12 +973,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 110;
+      let pc = 108;
       while (true) {
         switch (pc) {
-        case 109:
+        case 107:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.map_put/3");
-        case 110:
+        case 108:
           [x[2], x[1]] = [x[1], x[2]];
           [x[0], x[2]] = [x[2], x[0]];
           return B.tailCall("maps", "put", 3, [x[0], x[1], x[2]]);
@@ -1011,12 +993,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 112;
+      let pc = 110;
       while (true) {
         switch (pc) {
-        case 111:
+        case 109:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.map_size/1");
-        case 112:
+        case 110:
           x[0] = await vm.call(proc, "erlang", "map_size", 1, [x[0]]);
           return x[0];
 
@@ -1030,12 +1012,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 114;
+      let pc = 112;
       while (true) {
         switch (pc) {
-        case 113:
+        case 111:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.max/2");
-        case 114:
+        case 112:
           x[0] = await vm.call(proc, "erlang", "max", 2, [x[0], x[1]]);
           return x[0];
 
@@ -1049,12 +1031,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 116;
+      let pc = 114;
       while (true) {
         switch (pc) {
-        case 115:
+        case 113:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.min/2");
-        case 116:
+        case 114:
           x[0] = await vm.call(proc, "erlang", "min", 2, [x[0], x[1]]);
           return x[0];
 
@@ -1068,12 +1050,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 118;
+      let pc = 116;
       while (true) {
         switch (pc) {
-        case 117:
+        case 115:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.not/1");
-        case 118:
+        case 116:
           x[0] = await vm.call(proc, "erlang", "not", 1, [x[0]]);
           return x[0];
 
@@ -1087,12 +1069,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 120;
+      let pc = 118;
       while (true) {
         switch (pc) {
-        case 119:
+        case 117:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.MACRO-or/3");
-        case 120:
+        case 118:
           y[0] = x[2];
           x[0] = x[1];
           x[0] = await vm.call(proc, "elixir_quote", "unquote", 1, [x[0]]);
@@ -1120,12 +1102,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 122;
+      let pc = 120;
       while (true) {
         switch (pc) {
-        case 121:
+        case 119:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.put_elem/3");
-        case 122:
+        case 120:
           x[1] = await vm.call(proc, "erlang", "+", 2, [x[1], 1]);
           [x[0], x[1]] = [x[1], x[0]];
           return B.tailCall("erlang", "setelement", 3, [x[0], x[1], x[2]]);
@@ -1140,12 +1122,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 124;
+      let pc = 122;
       while (true) {
         switch (pc) {
-        case 123:
+        case 121:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.rem/2");
-        case 124:
+        case 122:
           x[0] = await vm.call(proc, "erlang", "rem", 2, [x[0], x[1]]);
           return x[0];
 
@@ -1159,12 +1141,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 126;
+      let pc = 124;
       while (true) {
         switch (pc) {
-        case 125:
+        case 123:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.self/0");
-        case 126:
+        case 124:
           x[0] = await vm.call(proc, "erlang", "self", 0, []);
           return x[0];
 
@@ -1178,12 +1160,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 128;
+      let pc = 126;
       while (true) {
         switch (pc) {
-        case 127:
+        case 125:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.send/2");
-        case 128:
+        case 126:
           return B.tailCall("erlang", "send", 2, [x[0], x[1]]);
 
           default:
@@ -1192,34 +1174,16 @@ export function registerAll(vm) {
       }
     }
 ,
-    "send_after/3": async (vm, proc, args) => {
-      const x = [...args];
-      const y = [];
-      const fr = [];
-      let pc = 130;
-      while (true) {
-        switch (pc) {
-        case 129:
-          throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.send_after/3");
-        case 130:
-          return B.tailCall("beam_js_ffi", "send_after", 3, [x[0], x[1], x[2]]);
-
-          default:
-            throw new Error("Invalid BEAM label " + pc + " in Elixir.BeamJS.Kernel.send_after/3");
-        }
-      }
-    }
-,
     "spawn/1": async (vm, proc, args) => {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 132;
+      let pc = 128;
       while (true) {
         switch (pc) {
-        case 131:
+        case 127:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.spawn/1");
-        case 132:
+        case 128:
           return B.tailCall("erlang", "spawn", 1, [x[0]]);
 
           default:
@@ -1232,12 +1196,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 134;
+      let pc = 130;
       while (true) {
         switch (pc) {
-        case 133:
+        case 129:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.spawn/3");
-        case 134:
+        case 130:
           return B.tailCall("erlang", "spawn", 3, [x[0], x[1], x[2]]);
 
           default:
@@ -1250,12 +1214,12 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 136;
+      let pc = 132;
       while (true) {
         switch (pc) {
-        case 135:
+        case 131:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.tl/1");
-        case 136:
+        case 132:
           x[0] = await vm.call(proc, "erlang", "tl", 1, [x[0]]);
           return x[0];
 
@@ -1269,13 +1233,27 @@ export function registerAll(vm) {
       const x = [...args];
       const y = [];
       const fr = [];
-      let pc = 138;
+      let pc = 134;
       while (true) {
         switch (pc) {
-        case 137:
+        case 133:
           throw new B.BeamError(B.atom("function_clause"), "function_clause: Elixir.BeamJS.Kernel.to_string/1");
+        case 134:
+          if (!(B.isBinary(x[0]))) { pc = 135; continue; }
+          return x[0];
+        case 135:
+          if (!(B.isInteger(x[0]))) { pc = 136; continue; }
+          return B.tailCall("erlang", "integer_to_binary", 1, [x[0]]);
+        case 136:
+          if (!(B.isFloat(x[0]))) { pc = 137; continue; }
+          return B.tailCall("erlang", "float_to_binary", 1, [x[0]]);
+        case 137:
+          if (!(B.isAtom(x[0]))) { pc = 138; continue; }
+          x[1] = B.atom("utf8");
+          return B.tailCall("erlang", "atom_to_binary", 2, [x[0], x[1]]);
         case 138:
-          return B.tailCall("beam_js_ffi", "to_string", 1, [x[0]]);
+          x[0] = B.atom("badarg");
+          return B.tailCall("erlang", "error", 1, [x[0]]);
 
           default:
             throw new Error("Invalid BEAM label " + pc + " in Elixir.BeamJS.Kernel.to_string/1");

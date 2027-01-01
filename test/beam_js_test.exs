@@ -21,8 +21,11 @@ defmodule BeamJSTest do
     assert String.contains?(js, "export async function start(")
     assert String.contains?(js, ~s("Elixir.BeamJS.Kernel"))
     assert String.contains?(js, ~s("Elixir.BeamJS.TestMath"))
-    # Ensure stock Elixir.Kernel is never referenced
+    # Ensure stock Elixir.Kernel and opt-in DOM/JS FFI are NOT included by default
     refute String.contains?(js, ~s("Elixir.Kernel"))
+    refute String.contains?(js, ~s("Elixir.BeamJS.DOM"))
+    refute String.contains?(js, ~s("Elixir.BeamJS.JS"))
+    refute String.contains?(js, ~s("beam_js_ffi"))
   end
 
   test "compiles closures, maps, processes, receive/after, and DOM calls" do
@@ -65,9 +68,13 @@ defmodule BeamJSTest do
     refute String.contains?(js, ~s("Elixir.Kernel"))
   end
 
-  test "compiles DOM and JS FFI calls cleanly" do
+  test "compiles DOM and JS FFI calls cleanly when explicitly opted in" do
     js =
-      BeamJS.compile module: BeamJS.TestDom, entry: {:main, 0} do
+      BeamJS.compile module: BeamJS.TestDom,
+                     entry: {:main, 0},
+                     extra_modules: [BeamJS.JS, BeamJS.DOM] do
+        alias BeamJS.DOM
+
         def main() do
           el = DOM.get_element_by_id("status")
           DOM.set_text(el, "Hello from Elixir")

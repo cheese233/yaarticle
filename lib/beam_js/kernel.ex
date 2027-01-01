@@ -1,6 +1,5 @@
 defmodule BeamJS.Kernel do
   import Kernel, only: [defmacro: 2, @: 1]
-  @compile {:no_warn_undefined, :beam_js_ffi}
 
   @moduledoc """
   Custom minimal Elixir Kernel subset compiled to .beam and AOT-compiled to JS.
@@ -158,8 +157,30 @@ defmodule BeamJS.Kernel do
   Kernel.def(is_pid(x), do: :erlang.is_pid(x))
   Kernel.def(is_function(x), do: :erlang.is_function(x))
 
-  Kernel.def(to_string(term), do: :beam_js_ffi.to_string(term))
-  Kernel.def(log(term), do: :beam_js_ffi.console_log(term))
+  Kernel.def to_string(term) do
+    case :erlang.is_binary(term) do
+      true ->
+        term
+
+      false ->
+        case :erlang.is_integer(term) do
+          true ->
+            :erlang.integer_to_binary(term)
+
+          false ->
+            case :erlang.is_float(term) do
+              true ->
+                :erlang.float_to_binary(term)
+
+              false ->
+                case :erlang.is_atom(term) do
+                  true -> :erlang.atom_to_binary(term, :utf8)
+                  false -> :erlang.error(:badarg)
+                end
+            end
+        end
+    end
+  end
 
   # Processes
   Kernel.def(self(), do: :erlang.self())
@@ -167,7 +188,6 @@ defmodule BeamJS.Kernel do
   Kernel.def(spawn(fun), do: :erlang.spawn(fun))
   Kernel.def(spawn(mod, fun, args), do: :erlang.spawn(mod, fun, args))
   Kernel.def(send(pid, msg), do: :erlang.send(pid, msg))
-  Kernel.def(send_after(pid, msg, ms), do: :beam_js_ffi.send_after(pid, msg, ms))
 
   # Minimal list/map helpers written in pure Elixir on our subset
   Kernel.def(map_get(map, key, default), do: :maps.get(key, map, default))

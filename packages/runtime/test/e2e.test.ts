@@ -5,7 +5,15 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { binaryToString, createVM, eqExact, list, tuple, atom } from "../src/index.js";
+import {
+  binaryToString,
+  createVM,
+  eqExact,
+  list,
+  registerJsFfi,
+  tuple,
+  atom
+} from "../src/index.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const RUNTIME_ENTRY = pathToFileURL(
@@ -14,14 +22,20 @@ const RUNTIME_ENTRY = pathToFileURL(
 
 let tempDir: string;
 
-function compileElixirDoBlock(name: string, elixirBody: string): string {
+function compileElixirDoBlock(
+  name: string,
+  elixirBody: string,
+  extraModules: string[] = []
+): string {
   const scriptPath = join(tempDir, `${name}.exs`);
   const outPath = join(tempDir, `${name}.mjs`);
   const modName = `BeamJS.E2E.${name}`;
+  const extraOpt =
+    extraModules.length > 0 ? `, extra_modules: [${extraModules.join(", ")}]` : "";
 
   const script = `
 require BeamJS
-js = BeamJS.compile module: ${modName}, entry: {:main, 0}, runtime_import: ${JSON.stringify(RUNTIME_ENTRY)} do
+js = BeamJS.compile module: ${modName}, entry: {:main, 0}, runtime_import: ${JSON.stringify(RUNTIME_ENTRY)}${extraOpt} do
 ${elixirBody}
 end
 File.write!(${JSON.stringify(outPath)}, js)
@@ -149,6 +163,8 @@ describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
       const modUrl = compileElixirDoBlock(
         "DomActor",
         `
+        alias BeamJS.DOM
+
         def loop(count, count_el) do
           receive do
             {:inc_click, "click", _ev} ->
@@ -169,11 +185,13 @@ describe("Elixir BeamJS.compile -> @beam-js/runtime E2E", () => {
           DOM.on(btn, "click", actor, :inc_click)
           actor
         end
-        `
+        `,
+        ["BeamJS.JS", "BeamJS.DOM"]
       );
 
       const mod = await import(modUrl);
       const vm = createVM();
+      registerJsFfi(vm);
       const actorPid = await mod.start(vm);
 
       const btn = dom.window.document.getElementById("inc")!;

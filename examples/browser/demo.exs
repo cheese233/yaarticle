@@ -1,7 +1,11 @@
 require BeamJS
 
 js =
-  BeamJS.compile module: BeamJS.BrowserDemo, entry: {:main, 0} do
+  BeamJS.compile module: BeamJS.BrowserDemo,
+                 entry: {:main, 0},
+                 extra_modules: [BeamJS.JS, BeamJS.DOM] do
+    alias BeamJS.DOM
+
     def append_log(log_el, text) do
       li = DOM.create_element("li")
       DOM.set_text(li, text)

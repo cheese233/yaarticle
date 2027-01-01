@@ -1,21 +1,25 @@
 defmodule BeamJS do
   @moduledoc """
   Pure Elixir entry point for compiling a `do ... end` block (using our isolated
-  `BeamJS.Kernel` subset + `BeamJS.JS`/`BeamJS.DOM`) into a standalone ES module
-  targeting `@beam-js/runtime`.
+  `BeamJS.Kernel` subset) into a standalone ES module targeting `@beam-js/runtime`.
+
+  Browser/JS FFI modules (`BeamJS.JS`, `BeamJS.DOM`) are NOT auto-imported or
+  auto-bundled; pass `extra_modules: [BeamJS.JS, BeamJS.DOM]` and alias them
+  explicitly when needed.
   """
 
-  @stdlib_modules [BeamJS.Kernel, BeamJS.JS, BeamJS.DOM]
+  @default_modules [BeamJS.Kernel]
 
   @doc """
   Compiles the given `do ... end` block in an isolated scope (host `Kernel` excluded,
-  `BeamJS.Kernel` + `BeamJS.JS` + `BeamJS.DOM` imported/aliased) directly into an
-  ES module string with `import * as B from "@beam-js/runtime"`.
+  only `BeamJS.Kernel` imported) directly into an ES module string with
+  `import * as B from "@beam-js/runtime"`.
 
   Options:
     * `:module` - module name to compile into (default: `BeamJS.App`)
     * `:entry` - `{fun_atom, arity}` entry point for exported `start/2` (default: `{:main, 0}`)
     * `:runtime_import` - import specifier for runtime (default: `"@beam-js/runtime"`)
+    * `:extra_modules` - additional Elixir modules to AOT-compile alongside the block (default: `[]`)
   """
   defmacro compile(opts \\ [], do: block) do
     escaped_block = Macro.escape(block)
@@ -32,14 +36,13 @@ defmodule BeamJS do
     mod_name = Keyword.get(opts, :module, BeamJS.App)
     {entry_fun, entry_arity} = Keyword.get(opts, :entry, {:main, 0})
     runtime_import = Keyword.get(opts, :runtime_import, "@beam-js/runtime")
+    extra_modules = Keyword.get(opts, :extra_modules, [])
 
     module_ast =
       quote do
         defmodule unquote(mod_name) do
           import Kernel, only: []
           import BeamJS.Kernel
-          alias BeamJS.JS
-          alias BeamJS.DOM
 
           unquote(block_ast)
         end
@@ -56,8 +59,10 @@ defmodule BeamJS do
         Code.put_compiler_option(:ignore_module_conflict, prev_ignore)
       end
 
-    stdlib_beams =
-      Enum.map(@stdlib_modules, fn mod ->
+    included_beams =
+      (@default_modules ++ extra_modules)
+      |> Enum.uniq()
+      |> Enum.map(fn mod ->
         case :code.get_object_code(mod) do
           {^mod, bin, _file} -> {mod, bin}
           :error -> raise "Could not load .beam object code for #{inspect(mod)}"
@@ -65,7 +70,7 @@ defmodule BeamJS do
       end)
 
     BeamJS.AOT.compile_modules(
-      stdlib_beams ++ compiled_user,
+      included_beams ++ compiled_user,
       runtime_import: runtime_import,
       entry: {mod_name, entry_fun, entry_arity}
     )

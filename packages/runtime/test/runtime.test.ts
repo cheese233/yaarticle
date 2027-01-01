@@ -20,6 +20,7 @@ import {
   listToArray,
   mapGet,
   mapPut,
+  registerJsFfi,
   tailCall,
   toJs,
   tuple
@@ -114,8 +115,13 @@ describe("@beam-js/runtime core BIFs & JS FFI", () => {
     expect(listToArray(rev)).toEqual([3, 2, 1]);
   });
 
-  it("supports JS FFI get/set/call/await", async () => {
+  it("does not register JS FFI by default and supports opt-in registerJsFfi", async () => {
     const vm = createVM();
+    expect(vm.hasFunction("beam_js_ffi", "global", 0)).toBe(false);
+
+    registerJsFfi(vm);
+    expect(vm.hasFunction("beam_js_ffi", "global", 0)).toBe(true);
+
     const obj = {
       count: 10,
       add(n: number) {
