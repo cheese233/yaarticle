@@ -247,6 +247,51 @@ describe("OTP 29 :erlang BIFs (353/353 complete coverage)", () => {
     };
     expect(Array.from(e1.bytes)).toEqual(Array.from(e2.bytes));
 
+    // Deterministic ETF uses exact BEAM map-key order (integer < float, -0.0 < +0.0):
+    // %{1.0 => :b, 2 => :a} encodes key 2 before key 1.0, and %{1.0 => :f, 1 => :i} puts 1 before 1.0
+    const mIntFloatA = beamMap([
+      [float(1.0), atom("b")],
+      [2, atom("a")]
+    ]);
+    const mIntFloatB = beamMap([
+      [2, atom("a")],
+      [float(1.0), atom("b")]
+    ]);
+    const eIfA = (await vm.run("erlang", "term_to_binary", [
+      mIntFloatA,
+      list(atom("deterministic"))
+    ])) as { bytes: Uint8Array };
+    const eIfB = (await vm.run("erlang", "term_to_binary", [
+      mIntFloatB,
+      list(atom("deterministic"))
+    ])) as { bytes: Uint8Array };
+    expect(Array.from(eIfA.bytes)).toEqual(Array.from(eIfB.bytes));
+    // ETF header: [131, 116 (MAP_EXT), 0, 0, 0, 2 (arity)], followed by first key: 97 (SMALL_INT), 2
+    expect(eIfA.bytes[0]).toBe(131);
+    expect(eIfA.bytes[1]).toBe(116);
+    expect(eIfA.bytes[6]).toBe(97);
+    expect(eIfA.bytes[7]).toBe(2);
+
+    const mOneA = beamMap([
+      [float(1.0), atom("f")],
+      [1, atom("i")]
+    ]);
+    const mOneB = beamMap([
+      [1, atom("i")],
+      [float(1.0), atom("f")]
+    ]);
+    const eOneA = (await vm.run("erlang", "term_to_binary", [
+      mOneA,
+      list(atom("deterministic"))
+    ])) as { bytes: Uint8Array };
+    const eOneB = (await vm.run("erlang", "term_to_binary", [
+      mOneB,
+      list(atom("deterministic"))
+    ])) as { bytes: Uint8Array };
+    expect(Array.from(eOneA.bytes)).toEqual(Array.from(eOneB.bytes));
+    expect(eOneA.bytes[6]).toBe(97);
+    expect(eOneA.bytes[7]).toBe(1);
+
     // Enum & List helpers needed by HPAX, Jason, Makeup
     expect(listToArray(await vm.run("Elixir.Enum", "take", [list(1, 2, 3, 4), 2]))).toEqual([1, 2]);
     expect(listToArray(await vm.run("Elixir.Enum", "take", [list(1, 2, 3, 4), -2]))).toEqual([3, 4]);

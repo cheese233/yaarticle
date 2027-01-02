@@ -7,7 +7,7 @@ import {
   binary,
   bitSize,
   bitstring,
-  compareTerm,
+  compareMapKey,
   cons,
   existingAtom,
   float,
@@ -168,7 +168,7 @@ function encodeTerm(term: BeamTerm, out: number[], deterministic = false): void 
     out.push(TAG_MAP_EXT);
     pushU32(out, term.entries.length);
     const entries = deterministic
-      ? term.entries.toSorted((a, b) => compareTerm(a[0], b[0]))
+      ? term.entries.toSorted((a, b) => compareMapKey(a[0], b[0]))
       : term.entries;
     for (const [k, v] of entries) {
       encodeTerm(k, out, deterministic);
