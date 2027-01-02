@@ -22,6 +22,23 @@ def deps do
 end
 ```
 
+Install the matching JavaScript runtime (and optional bundler plugin) from npm:
+
+```bash
+pnpm add @beam-vm/runtime@~0.1.0
+pnpm add -D @beam-vm/bundler@~0.1.0
+```
+
+## Keeping Hex & npm Versions Aligned
+
+`beam_js` (Hex) and `@beam-vm/runtime` / `@beam-vm/bundler` (npm) are released with **matching SemVer versions** and share the compiled AST/helper ABI:
+
+- Pin the same `MAJOR.MINOR` line in both `mix.exs` and `package.json`:
+  - `mix.exs`: `{:beam_js, "~> 0.1.0"}` (`>= 0.1.0 and < 0.2.0`)
+  - `package.json`: `"@beam-vm/runtime": "~0.1.0"` (`>= 0.1.0 < 0.2.0`)
+- Commit both `mix.lock` and your JS lockfile (`pnpm-lock.yaml` / `package-lock.json`) so CI and local environments always resolve the exact same compiler and runtime pair.
+- When upgrading across a minor version in `0.x` (or major version in `1.x+`), bump `beam_js` and `@beam-vm/*` together in the same commit.
+
 ## Quick Start
 
 ```elixir
