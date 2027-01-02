@@ -47,21 +47,21 @@ defmodule BeamJS.Kernel.AccessMacros do
   end
 
   defp extract_path(ast) do
-    {root, rev_keys} = unwrap_path(ast, [])
+    {root, keys} = unwrap_path(ast, [])
 
-    if rev_keys == [] do
+    if keys == [] do
       raise ArgumentError, "expected at least one key in Access path, got: #{Macro.to_string(ast)}"
     end
 
-    {root, Enum.reverse(rev_keys)}
+    {root, keys}
   end
 
   defp unwrap_path({{:., _, [Access, :get]}, _, [left, key]}, acc) do
-    unwrap_path(left, [key | acc])
+    unwrap_path(left, [{:"$key", key} | acc])
   end
 
   defp unwrap_path({{:., _, [left, field]}, _, []}, acc) when is_atom(field) do
-    unwrap_path(left, [field | acc])
+    unwrap_path(left, [{:"$dot", field} | acc])
   end
 
   defp unwrap_path(root, acc), do: {root, acc}

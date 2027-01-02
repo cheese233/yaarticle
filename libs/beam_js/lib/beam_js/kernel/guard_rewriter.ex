@@ -84,8 +84,9 @@ defmodule BeamJS.Kernel.GuardRewriter do
   """
   def rewrite_guard(guard_ast) do
     Macro.prewalk(guard_ast, fn
-      # Already remote call — leave untouched (except Kernel.<guard>)
-      {{:., _, [Kernel, name]}, meta, args} when is_atom(name) and is_list(args) ->
+      # Already remote call to Kernel or BeamJS.Kernel
+      {{:., _, [mod, name]}, meta, args}
+      when mod in [Kernel, BeamJS.Kernel] and is_atom(name) and is_list(args) ->
         rewrite_call(name, meta, args)
 
       # Unqualified call in guard

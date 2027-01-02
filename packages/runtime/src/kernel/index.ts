@@ -1,6 +1,7 @@
 import { BeamExtension, BeamVM } from "../vm.js";
 import { createKernelAccessExtension } from "./access.js";
 import { createKernelConvertExtension } from "./convert.js";
+import { createKernelEnumExtension } from "./enum.js";
 import { createKernelExceptionExtension } from "./exception.js";
 import { createKernelInspectExtension } from "./inspect.js";
 import { createKernelMembershipExtension } from "./membership.js";
@@ -18,6 +19,7 @@ export * from "./convert.js";
 export * from "./timeout.js";
 export * from "./exception.js";
 export * from "./membership.js";
+export * from "./enum.js";
 
 /**
  * Opt-in extension registering all modular BeamJS Kernel primitives at once
@@ -35,6 +37,7 @@ export function registerKernelPrimitives(vm: BeamVM): void {
   vm.extend(createKernelTimeoutExtension());
   vm.extend(createKernelExceptionExtension());
   vm.extend(createKernelMembershipExtension());
+  vm.extend(createKernelEnumExtension());
 }
 
 export function createKernelPrimitivesExtension(): BeamExtension {

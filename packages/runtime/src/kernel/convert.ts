@@ -97,6 +97,9 @@ export const bif_beam_js_kernel_convert_to_charlist_1: BeamFn = (_vm, _p, [term]
   return list(...Array.from(s, (ch) => ch.codePointAt(0)!));
 };
 
+export const bif_Elixir_String_Chars_to_string_1: BeamFn = bif_beam_js_kernel_convert_to_string_1;
+export const bif_Elixir_List_Chars_to_charlist_1: BeamFn = bif_beam_js_kernel_convert_to_charlist_1;
+
 export function createKernelConvertExtension(): BeamExtension {
   return {
     name: "@beam-vm/runtime:kernel-convert",
@@ -104,6 +107,12 @@ export function createKernelConvertExtension(): BeamExtension {
       vm.registerBifs("beam_js_kernel_convert", {
         "to_string/1": bif_beam_js_kernel_convert_to_string_1,
         "to_charlist/1": bif_beam_js_kernel_convert_to_charlist_1
+      });
+      vm.registerBifs("Elixir.String.Chars", {
+        "to_string/1": bif_Elixir_String_Chars_to_string_1
+      });
+      vm.registerBifs("Elixir.List.Chars", {
+        "to_charlist/1": bif_Elixir_List_Chars_to_charlist_1
       });
     }
   };

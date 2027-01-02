@@ -48,8 +48,8 @@ defmodule BeamJS.Kernel.Macros do
 
   def expand_and(left, right, caller) do
     if caller.context == :guard do
-      l = GuardRewriter.rewrite_guard(left)
-      r = GuardRewriter.rewrite_guard(right)
+      l = left |> Macro.expand(caller) |> GuardRewriter.rewrite_guard()
+      r = right |> Macro.expand(caller) |> GuardRewriter.rewrite_guard()
 
       quote do
         :erlang.andalso(unquote(l), unquote(r))
@@ -67,8 +67,8 @@ defmodule BeamJS.Kernel.Macros do
 
   def expand_or(left, right, caller) do
     if caller.context == :guard do
-      l = GuardRewriter.rewrite_guard(left)
-      r = GuardRewriter.rewrite_guard(right)
+      l = left |> Macro.expand(caller) |> GuardRewriter.rewrite_guard()
+      r = right |> Macro.expand(caller) |> GuardRewriter.rewrite_guard()
 
       quote do
         :erlang.orelse(unquote(l), unquote(r))
@@ -195,11 +195,14 @@ defmodule BeamJS.Kernel.Macros do
 
       quote do
         :erlang.andalso(
-          :erlang.is_map(unquote(t)),
           :erlang.andalso(
-            :erlang.is_map_key(:__struct__, unquote(t)),
-            :erlang."=:="(:erlang.map_get(:__struct__, unquote(t)), unquote(n))
-          )
+            :erlang.andalso(
+              :erlang.is_map(unquote(t)),
+              :erlang.orelse(:erlang.is_atom(unquote(n)), :fail)
+            ),
+            :erlang.is_map_key(:__struct__, unquote(t))
+          ),
+          :erlang."=:="(:erlang.map_get(:__struct__, unquote(t)), unquote(n))
         )
       end
     else
@@ -227,13 +230,21 @@ defmodule BeamJS.Kernel.Macros do
       quote do
         :erlang.andalso(
           :erlang.is_map(unquote(t)),
-          :erlang.not(:erlang.is_map_key(:__struct__, unquote(t)))
+          :erlang.not(
+            :erlang.andalso(
+              :erlang.is_map_key(:__struct__, unquote(t)),
+              :erlang.is_atom(:erlang.map_get(:__struct__, unquote(t)))
+            )
+          )
         )
       end
     else
-      quote do
-        __m = unquote(term)
-        :erlang.andalso(:erlang.is_map(__m), :erlang.not(:erlang.is_map_key(:__struct__, __m)))
+      quote generated: true do
+        case unquote(term) do
+          %{__struct__: __s} when :erlang.is_atom(__s) -> false
+          %{} -> true
+          _ -> false
+        end
       end
     end
   end
@@ -274,15 +285,18 @@ defmodule BeamJS.Kernel.Macros do
 
       quote do
         :erlang.andalso(
-          :erlang.is_map(unquote(t)),
           :erlang.andalso(
-            :erlang.is_map_key(:__struct__, unquote(t)),
             :erlang.andalso(
-              :erlang."=:="(:erlang.map_get(:__struct__, unquote(t)), unquote(n)),
-              :erlang.andalso(
-                :erlang.is_map_key(:__exception__, unquote(t)),
-                :erlang."=:="(:erlang.map_get(:__exception__, unquote(t)), true)
-              )
+              :erlang.is_map(unquote(t)),
+              :erlang.orelse(:erlang.is_atom(unquote(n)), :fail)
+            ),
+            :erlang.is_map_key(:__struct__, unquote(t))
+          ),
+          :erlang.andalso(
+            :erlang."=:="(:erlang.map_get(:__struct__, unquote(t)), unquote(n)),
+            :erlang.andalso(
+              :erlang.is_map_key(:__exception__, unquote(t)),
+              :erlang."=:="(:erlang.map_get(:__exception__, unquote(t)), true)
             )
           )
         )
@@ -370,9 +384,9 @@ defmodule BeamJS.Kernel.Macros do
   end
 
   defp expand_in_guard(left, right, caller) do
-    expanded = Macro.expand(right, caller)
+    resolved = resolve_guard_in_right(right, caller)
 
-    case expanded do
+    case resolved do
       [] ->
         false
 
@@ -389,6 +403,9 @@ defmodule BeamJS.Kernel.Macros do
           end
         end)
 
+      %Range{first: first, last: last, step: step} ->
+        expand_range_guard(left, first, last, step)
+
       {:%{}, _, kvs} ->
         kv_map = Map.new(kvs)
 
@@ -402,16 +419,89 @@ defmodule BeamJS.Kernel.Macros do
         end
 
       {:.., _, [first, last]} ->
-        step = if is_integer(first) and is_integer(last) and first > last, do: -1, else: 1
-        expand_range_guard(left, first, last, step)
+        first = GuardRewriter.rewrite_guard(first)
+        last = GuardRewriter.rewrite_guard(last)
+
+        if is_integer(first) and is_integer(last) do
+          step = if first <= last, do: 1, else: -1
+          expand_range_guard(left, first, last, step)
+        else
+          expand_dynamic_range_guard(left, first, last)
+        end
 
       {:..//, _, [first, last, step]} ->
+        first = GuardRewriter.rewrite_guard(first)
+        last = GuardRewriter.rewrite_guard(last)
+        step = GuardRewriter.rewrite_guard(step)
         expand_range_guard(left, first, last, step)
 
       _ ->
         raise ArgumentError,
               "invalid right argument for operator `in` in guard, expected compile-time list or range"
     end
+  end
+
+  defp resolve_guard_in_right({:@, _, [{attr, _, ctx}]}, caller)
+       when is_atom(attr) and is_atom(ctx) do
+    if caller.module do
+      Module.get_attribute(caller.module, attr)
+    else
+      nil
+    end
+  end
+
+  defp resolve_guard_in_right([{:|, _, [head, tail]}], caller) do
+    case resolve_guard_in_right(tail, caller) do
+      list when is_list(list) -> [head | list]
+      _ -> :invalid
+    end
+  end
+
+  defp resolve_guard_in_right([head | tail], caller) do
+    case resolve_guard_in_right(tail, caller) do
+      list when is_list(list) -> [head | list]
+      _ -> :invalid
+    end
+  end
+
+  defp resolve_guard_in_right(other, caller) do
+    case other do
+      {:.., _, _} -> other
+      {:..//, _, _} -> other
+      %Range{} -> other
+      list when is_list(list) -> list
+      _ -> Macro.expand(other, caller)
+    end
+  end
+
+  defp expand_dynamic_range_guard(left, first, last) do
+    quote do
+      :erlang.andalso(
+        :erlang.is_integer(unquote(left)),
+        :erlang.orelse(
+          :erlang.andalso(
+            :erlang."=<"(unquote(first), unquote(last)),
+            :erlang.andalso(
+              :erlang.>=(unquote(left), unquote(first)),
+              :erlang."=<"(unquote(left), unquote(last))
+            )
+          ),
+          :erlang.andalso(
+            :erlang.>(unquote(first), unquote(last)),
+            :erlang.andalso(
+              :erlang."=<"(unquote(left), unquote(first)),
+              :erlang.>=(unquote(left), unquote(last))
+            )
+          )
+        )
+      )
+    end
+  end
+
+  defp expand_range_guard(_left, first, last, step)
+       when is_integer(first) and is_integer(last) and is_integer(step) and
+              ((step > 0 and first > last) or (step < 0 and first < last)) do
+    false
   end
 
   defp expand_range_guard(left, first, last, step) when is_integer(step) and step > 0 do
@@ -462,6 +552,54 @@ defmodule BeamJS.Kernel.Macros do
           )
         )
       end
+    end
+  end
+
+  defp expand_range_guard(left, first, last, step) do
+    quote do
+      :erlang.andalso(
+        :erlang.is_integer(unquote(left)),
+        :erlang.andalso(
+          :erlang.is_integer(unquote(first)),
+          :erlang.andalso(
+            :erlang.is_integer(unquote(last)),
+            :erlang.andalso(
+              :erlang.is_integer(unquote(step)),
+              :erlang.orelse(
+                :erlang.andalso(
+                  :erlang.>(unquote(step), 0),
+                  :erlang.andalso(
+                    :erlang.>=(unquote(left), unquote(first)),
+                    :erlang.andalso(
+                      :erlang."=<"(unquote(left), unquote(last)),
+                      :erlang."=:="(
+                        :erlang.rem(:erlang.-(unquote(left), unquote(first)), unquote(step)),
+                        0
+                      )
+                    )
+                  )
+                ),
+                :erlang.andalso(
+                  :erlang.<(unquote(step), 0),
+                  :erlang.andalso(
+                    :erlang."=<"(unquote(left), unquote(first)),
+                    :erlang.andalso(
+                      :erlang.>=(unquote(left), unquote(last)),
+                      :erlang."=:="(
+                        :erlang.rem(
+                          :erlang.-(unquote(first), unquote(left)),
+                          :erlang.-(unquote(step))
+                        ),
+                        0
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
     end
   end
 end

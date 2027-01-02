@@ -32,7 +32,7 @@ export const bif_erlang_function_exported_3: BeamFn = (vm, _p, [mod, fn, arity])
   if (!isAtom(mod) || !isAtom(fn) || !isInteger(arity)) {
     throw new BeamError(atom("badarg"));
   }
-  return boolAtom(vm.hasFunction(mod.name, fn.name, Number(arity)));
+  return boolAtom(vm.hasExportedFunction(mod.name, fn.name, Number(arity)));
 };
 
 export const bif_erlang_module_loaded_1: BeamFn = (vm, _p, [mod]) => {

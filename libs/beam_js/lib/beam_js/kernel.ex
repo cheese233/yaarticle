@@ -531,13 +531,19 @@ defmodule BeamJS.Kernel do
   )
 
   Kernel.def macro_exported?(mod, macro_name, arity) do
+    target_mod =
+      case :erlang."=:="(mod, Kernel) do
+        true -> BeamJS.Kernel
+        false -> mod
+      end
+
     macro_fun =
       :erlang.binary_to_atom(
         <<"MACRO-", :erlang.atom_to_binary(macro_name, :utf8)::binary>>,
         :utf8
       )
 
-    :erlang.function_exported(mod, macro_fun, :erlang.+(arity, 1))
+    :erlang.function_exported(target_mod, macro_fun, :erlang.+(arity, 1))
   end
 
   Kernel.def(inspect(term), do: :beam_js_kernel_inspect.inspect(term))
@@ -547,6 +553,7 @@ defmodule BeamJS.Kernel do
   # ---- Internal runtime helper for destructure/2 ----
 
   Kernel.def __destructure__(_list, 0), do: []
+  Kernel.def __destructure__(nil, count), do: __destructure__([], count)
   Kernel.def __destructure__([], count), do: [nil | __destructure__([], :erlang.-(count, 1))]
   Kernel.def __destructure__([h | t], count), do: [h | __destructure__(t, :erlang.-(count, 1))]
 

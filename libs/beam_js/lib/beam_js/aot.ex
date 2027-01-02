@@ -17,6 +17,7 @@ defmodule BeamJS.AOT do
                      "binary",
                      "binaryFromString",
                      "bitstring",
+                     "bsCreateBin",
                      "bsGetTail",
                      "bsMatchBytes",
                      "bsMatchEq",
@@ -80,7 +81,12 @@ defmodule BeamJS.AOT do
                  :beam_js_kernel_exception,
                  :beam_js_kernel_membership,
                  :elixir_erl_pass,
-                 Exception
+                 Exception,
+                 Access,
+                 String.Chars,
+                 List.Chars,
+                 Enum,
+                 Collectable
                ])
 
   @bif_name_map %{
@@ -117,9 +123,9 @@ defmodule BeamJS.AOT do
     entry = Keyword.get(opts, :entry)
     tree_shake = Keyword.get(opts, :tree_shake, true)
 
-    disassembled =
+    disassembled_with_exports =
       Enum.map(modules, fn {_mod, beam_bin} ->
-        {:beam_file, mod_atom, _exports, _attrs, _compile_info, functions} =
+        {:beam_file, mod_atom, exports, _attrs, _compile_info, functions} =
           :beam_disasm.file(beam_bin)
 
         filtered =
@@ -127,8 +133,19 @@ defmodule BeamJS.AOT do
             name in [:__info__, :module_info, :"-inlined-__info__/1-"]
           end)
 
-        {mod_atom, filtered}
+        export_keys =
+          exports
+          |> Enum.reject(fn {name, _arity, _label} -> name in [:__info__, :module_info] end)
+          |> Enum.map(fn {name, arity, _label} -> "#{name}/#{arity}" end)
+
+        {mod_atom, filtered, export_keys}
       end)
+
+    exports_map =
+      Map.new(disassembled_with_exports, fn {mod_atom, _fns, exp_keys} -> {mod_atom, exp_keys} end)
+
+    disassembled =
+      Enum.map(disassembled_with_exports, fn {mod_atom, fns, _exp_keys} -> {mod_atom, fns} end)
 
     {kept_modules, used_bifs} =
       if tree_shake and entry != nil do
@@ -158,7 +175,7 @@ defmodule BeamJS.AOT do
       kept_modules
       |> Enum.reject(fn {_mod, fns} -> fns == [] end)
       |> Enum.map(fn {mod_atom, fns} ->
-        compile_disassembled_module(mod_atom, fns)
+        compile_disassembled_module(mod_atom, fns, Map.get(exports_map, mod_atom, []))
       end)
 
     register_fn =
@@ -355,8 +372,9 @@ defmodule BeamJS.AOT do
     |> Enum.reduce({mfas, bifs}, fn el, {m, b} -> scan_literal_deps(el, fn_index, m, b) end)
   end
 
-  defp scan_literal_deps(list, fn_index, mfas, bifs) when is_list(list) do
-    Enum.reduce(list, {mfas, bifs}, fn el, {m, b} -> scan_literal_deps(el, fn_index, m, b) end)
+  defp scan_literal_deps([h | t], fn_index, mfas, bifs) do
+    {mfas, bifs} = scan_literal_deps(h, fn_index, mfas, bifs)
+    scan_literal_deps(t, fn_index, mfas, bifs)
   end
 
   defp scan_literal_deps(_, _fn_index, mfas, bifs), do: {mfas, bifs}
@@ -404,8 +422,15 @@ defmodule BeamJS.AOT do
 
   # ---- Module & function emission ----
 
-  defp compile_disassembled_module(mod_atom, functions) do
+  defp compile_disassembled_module(mod_atom, functions, export_keys) do
     mod_name = Atom.to_string(mod_atom)
+
+    kept_keys =
+      MapSet.new(functions, fn {:function, name, arity, _entry, _insns} ->
+        "#{name}/#{arity}"
+      end)
+
+    filtered_exports = Enum.filter(export_keys, &MapSet.member?(kept_keys, &1))
 
     fn_props =
       Enum.map(functions, fn {:function, name, arity, entry_label, insns} ->
@@ -415,7 +440,7 @@ defmodule BeamJS.AOT do
     E.expr_stmt(
       E.call(
         E.member(E.id("vm"), "registerModule"),
-        [E.lit(mod_name), E.object(fn_props)]
+        [E.lit(mod_name), E.object(fn_props), E.array(Enum.map(filtered_exports, &E.lit/1))]
       )
     )
   end
@@ -1262,6 +1287,24 @@ defmodule BeamJS.AOT do
 
   # ---- Binary pattern matching & construction (OTP 29) ----
 
+  defp emit_insn({:bs_start_match4, {:f, fail}, _live, src, dst}, _, _, _) do
+    [
+      E.block([
+        E.var_decl("const", "_bs", rt_call("bsStartMatch", [emit_val(src)])),
+        E.if_stmt(E.binary("===", E.id("_bs"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bs")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:bs_start_match4, {:atom, _}, _live, src, dst}, _, _, _) do
+    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("bsStartMatch", [emit_val(src)])))]
+  end
+
+  defp emit_insn(:bs_init_writable, _, _, _) do
+    [E.expr_stmt(E.assign(x_reg(0), rt_call("binary", [E.array([])])))]
+  end
+
   defp emit_insn({:bs_match, {:f, fail}, ctx_reg, {:commands, cmds}}, _, _, _) do
     ctx = emit_val(ctx_reg)
     Enum.flat_map(cmds, &emit_bs_match_cmd(&1, ctx, fail))
@@ -1280,7 +1323,7 @@ defmodule BeamJS.AOT do
   end
 
   defp emit_insn({:bs_create_bin, {:f, fail}, _heap, _live, _unit, dst, {:list, segs}}, _, _, _) do
-    call_expr = E.call(E.member(E.id("vm"), "bsCreateBin"), [E.array(parse_bs_segments(segs))])
+    call_expr = rt_call("bsCreateBin", [E.array(parse_bs_segments(segs))])
     assign_stmt = E.expr_stmt(E.assign(emit_dst(dst), call_expr))
 
     if fail == 0 do
@@ -1524,6 +1567,7 @@ defmodule BeamJS.AOT do
   defp emit_test_cond(:is_list, [a]), do: rt_call("isList", [emit_val(a)])
   defp emit_test_cond(:is_binary, [a]), do: rt_call("isBinary", [emit_val(a)])
   defp emit_test_cond(:is_bitstring, [a]), do: rt_call("isBitstring", [emit_val(a)])
+  defp emit_test_cond(:is_bitstr, [a]), do: rt_call("isBitstring", [emit_val(a)])
   defp emit_test_cond(:is_map, [a]), do: rt_call("isMap", [emit_val(a)])
   defp emit_test_cond(:is_pid, [a]), do: rt_call("isPid", [emit_val(a)])
   defp emit_test_cond(:is_port, [a]), do: rt_call("isPort", [emit_val(a)])
@@ -1552,6 +1596,20 @@ defmodule BeamJS.AOT do
   defp emit_test_cond(:bs_match_string, [ctx_reg, _bits, {:string, str}]) do
     bytes = binary_to_byte_list(str)
     rt_call("bsMatchBytes", [emit_val(ctx_reg), E.array(Enum.map(bytes, &E.lit/1))])
+  end
+
+  defp emit_test_cond(:bs_skip_utf8, [ctx_reg, _live, _flags]) do
+    E.binary("!==", rt_call("bsReadUtf8", [emit_val(ctx_reg)]), E.lit(:null))
+  end
+
+  defp emit_test_cond(:bs_skip_utf16, [ctx_reg, _live, flags]) do
+    {_signed, little} = parse_field_flags(flags)
+    E.binary("!==", rt_call("bsReadUtf16", [emit_val(ctx_reg), E.lit(little)]), E.lit(:null))
+  end
+
+  defp emit_test_cond(:bs_skip_utf32, [ctx_reg, _live, flags]) do
+    {_signed, little} = parse_field_flags(flags)
+    E.binary("!==", rt_call("bsReadUtf32", [emit_val(ctx_reg), E.lit(little)]), E.lit(:null))
   end
 
   defp emit_test_cond(pred, args) do

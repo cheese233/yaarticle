@@ -1,6 +1,7 @@
 import { BeamExtension, BeamVM } from "./vm.js";
 
 export * from "./terms.js";
+export * from "./bs.js";
 export * from "./scheduler.js";
 export * from "./vm.js";
 export * from "./bifs.js";

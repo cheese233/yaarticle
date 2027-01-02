@@ -4,8 +4,8 @@ defmodule BeamJS.Kernel.Sigils do
   `~c`, `~C`, `~s`, `~S`, `~w`, `~W`, `~r`, `~R`, `~D`, `~T`, `~N`, `~U`.
   """
 
-  def expand_string({:<<>>, _, [bin]}, _modifiers, _unescape?) when is_binary(bin) do
-    bin
+  def expand_string({:<<>>, _, [bin]}, _modifiers, unescape?) when is_binary(bin) do
+    if unescape?, do: Macro.unescape_string(bin), else: bin
   end
 
   def expand_string({:<<>>, meta, pieces}, _modifiers, unescape?) when is_list(pieces) do

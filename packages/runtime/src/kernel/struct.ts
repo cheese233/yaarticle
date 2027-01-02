@@ -56,9 +56,6 @@ async function resolveBaseStruct(
 }
 
 export const bif_beam_js_kernel_struct_struct_2: BeamFn = async (vm, proc, [structOrMod, kv]) => {
-  if (isAtom(structOrMod) && vm.hasFunction(structOrMod.name, "__struct__", 1)) {
-    return vm.call(proc, structOrMod.name, "__struct__", 1, [kv]);
-  }
   let acc = await resolveBaseStruct(vm, proc, structOrMod);
   for (const [k, v] of toKvPairs(kv)) {
     if (isAtom(k) && k.name !== "__struct__" && mapHasKey(acc, k)) {
@@ -75,7 +72,8 @@ export const bif_beam_js_kernel_struct_struct_bang_2: BeamFn = async (
 ) => {
   let acc = await resolveBaseStruct(vm, proc, structOrMod);
   for (const [k, v] of toKvPairs(kv)) {
-    if (!isAtom(k) || k.name === "__struct__" || !mapHasKey(acc, k)) {
+    if (isAtom(k) && k.name === "__struct__") continue;
+    if (!isAtom(k) || !mapHasKey(acc, k)) {
       const structMod = mapGet(acc, atom("__struct__"));
       throw new BeamError(
         beamMap([

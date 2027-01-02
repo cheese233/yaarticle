@@ -81,6 +81,7 @@ function normalizeErrorReason(reason: BeamTerm): BeamTerm {
       case "try_clause":
         return makeExStruct("Elixir.TryClauseError", [["term", val]]);
       case "with_clause":
+      case "else_clause":
         return makeExStruct("Elixir.WithClauseError", [["term", val]]);
       case "badkey":
         return makeExStruct("Elixir.KeyError", [

@@ -189,9 +189,13 @@ export interface BsMatchState {
   bitPos: number;
 }
 
-export function bsStartMatch(term: BeamTerm): BsMatchState | null {
-  if (!isBitstring(term)) return null;
-  return { bytes: term.bytes, bitLength: bitSize(term), bitPos: 0 };
+export function bsStartMatch(term: BeamTerm | BsMatchState): BsMatchState | null {
+  if (typeof term === "object" && term !== null && "bitPos" in term) {
+    return term as BsMatchState;
+  }
+  if (!isBitstring(term as BeamTerm)) return null;
+  const bin = term as BeamBinary;
+  return { bytes: bin.bytes, bitLength: bitSize(bin), bitPos: 0 };
 }
 
 function getBit(bytes: Uint8Array, bitIndex: number): number {
