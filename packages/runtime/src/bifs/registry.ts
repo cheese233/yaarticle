@@ -12,6 +12,7 @@ import * as std from "./stdlib.js";
 import * as sys from "./system.js";
 import * as time from "./time.js";
 import { createStdlibMathExtension } from "../stdlib/math.js";
+import { createStdlibStringExtension } from "../stdlib/string.js";
 
 /**
  * Opt-in registrar for all 353 OTP 29 `:erlang` BIFs + core stdlib BIFs.
@@ -99,6 +100,7 @@ export function registerAllErlangBifs(vm: BeamVM): void {
     vm.registerModule(modName, table);
   }
   vm.extend(createStdlibMathExtension());
+  vm.extend(createStdlibStringExtension());
 }
 
 export const registerCoreBifs = registerAllErlangBifs;

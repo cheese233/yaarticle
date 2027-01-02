@@ -532,63 +532,7 @@ export const bif_binary_copy_2: BeamFn = (_vm, _p, [b, n]) => {
   return binary(out);
 };
 
-// ---- :string BIF exports ----
-
-export const bif_string_trim_1: BeamFn = (_vm, _p, [s]) => {
-  if (!isBinary(s)) throw new BeamError(atom("badarg"));
-  return binaryFromString(binaryToString(s).trim());
-};
-
-export const bif_string_lowercase_1: BeamFn = (_vm, _p, [s]) => {
-  if (!isBinary(s)) throw new BeamError(atom("badarg"));
-  return binaryFromString(binaryToString(s).toLowerCase());
-};
-
-export const bif_string_find_2: BeamFn = (_vm, _p, [subject, pattern]) => {
-  if (!isBinary(subject) || !isBinary(pattern)) throw new BeamError(atom("badarg"));
-  const s = binaryToString(subject);
-  const p = binaryToString(pattern);
-  const idx = s.indexOf(p);
-  if (idx < 0) return atom("nomatch");
-  return binaryFromString(s.slice(idx));
-};
-
-// ---- :math BIF exports moved to ../stdlib/math.ts ----
-
-// ---- :unicode BIF exports ----
-
-export const bif_unicode_characters_to_binary_1: BeamFn = (_vm, _p, [data]) => {
-  const parts: string[] = [];
-  const walk = (t: BeamTerm): void => {
-    if (isBinary(t)) {
-      parts.push(binaryToString(t));
-      return;
-    }
-    if (isInteger(t)) {
-      const cp = Number(t);
-      if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
-        throw new BeamError(atom("badarg"));
-      }
-      parts.push(String.fromCodePoint(cp));
-      return;
-    }
-    if (isNil(t)) return;
-    if (isCons(t)) {
-      walk(t.head);
-      walk(t.tail);
-      return;
-    }
-    throw new BeamError(atom("badarg"));
-  };
-  walk(data);
-  return binaryFromString(parts.join(""));
-};
-
-export const bif_unicode_characters_to_list_1: BeamFn = (vm, proc, [data]) => {
-  const bin = bif_unicode_characters_to_binary_1(vm, proc, [data]) as { bytes: Uint8Array };
-  const str = new TextDecoder("utf-8").decode(bin.bytes);
-  return list(...Array.from(str, (c) => c.codePointAt(0)!));
-};
+// ---- :string, :math, :unicode BIF exports moved to ../stdlib/{string,math}.ts ----
 
 // ---- :os BIF exports ----
 
