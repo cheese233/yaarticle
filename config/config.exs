@@ -12,3 +12,32 @@ config :article, ArticleWeb.Endpoint,
 
 config :beam_js_phoenix,
   allowed_aliases: [BeamJS.JS, BeamJS.DOM]
+
+config :pnpm,
+  version: "12.31.0",
+  dev: [
+    args: ~w(--filter @article/assets dev),
+    cd: Path.expand("..", __DIR__),
+    ensure_deps: true
+  ],
+  assets: [
+    args: ~w(--filter @article/assets build),
+    cd: Path.expand("..", __DIR__),
+    ensure_deps: true
+  ],
+  build: [
+    args: ~w(run build),
+    cd: Path.expand("..", __DIR__),
+    ensure_deps: true
+  ],
+  test: [
+    args: ~w(run test),
+    cd: Path.expand("..", __DIR__),
+    ensure_deps: true
+  ],
+  install: [
+    args: ~w(install),
+    cd: Path.expand("..", __DIR__)
+  ]
+
+import_config "#{config_env()}.exs"

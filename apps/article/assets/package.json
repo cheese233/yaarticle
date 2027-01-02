@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs --minify",
+    "dev": "node build.mjs --watch"
   },
   "dependencies": {
     "@beam-js/phoenix": "workspace:*",

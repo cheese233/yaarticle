@@ -8,7 +8,10 @@ erl_crash.dump
 node_modules/
 dist/
 *.tsbuildinfo
-apps/article/priv/static/assets/uno.generated.css
+
+# Compiled frontend assets & digests
+apps/article/priv/static/assets/
+apps/article/priv/static/cache_manifest.json
 
 # OS / Editor
 .DS_Store

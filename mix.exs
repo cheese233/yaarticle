@@ -6,11 +6,21 @@ defmodule ArticleUmbrella.MixProject do
       apps_path: "apps",
       version: "0.1.0",
       start_permanent: Mix.env() == :prod,
-      deps: deps()
+      deps: deps(),
+      aliases: aliases()
     ]
   end
 
   defp deps do
     []
+  end
+
+  defp aliases do
+    [
+      setup: ["deps.get", "assets.setup", "assets.build"],
+      "assets.setup": ["pnpm.install --if-missing", "pnpm install"],
+      "assets.build": ["pnpm build"],
+      "assets.deploy": ["pnpm build", "phx.digest apps/article/priv/static"]
+    ]
   end
 end

@@ -26,6 +26,7 @@ defmodule Article.MixProject do
     [
       {:beam_js, in_umbrella: true},
       {:beam_js_phoenix, in_umbrella: true},
+      {:pnpm, in_umbrella: true, runtime: Mix.env() == :dev},
       {:phoenix, "~> 1.8"},
       {:phoenix_live_view, "~> 1.1"},
       {:bandit, "~> 1.5"},

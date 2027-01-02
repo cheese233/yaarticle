@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "pnpm --filter @beam-js/runtime build && pnpm --filter @beam-js/bundler build && pnpm --filter @beam-js/phoenix build && pnpm --filter @article/assets build",
+    "dev": "pnpm --filter @article/assets dev",
     "test": "pnpm --filter @beam-js/runtime test && pnpm --filter @beam-js/phoenix test",
     "phx:server": "mix phx.server"
   }

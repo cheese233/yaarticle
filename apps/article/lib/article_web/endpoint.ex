@@ -22,6 +22,10 @@ defmodule ArticleWeb.Endpoint do
     gzip: false,
     only: ~w(assets)
 
+  if code_reloading? do
+    plug Phoenix.CodeReloader
+  end
+
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],
