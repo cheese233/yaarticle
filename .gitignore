@@ -3,6 +3,8 @@
 /deps/
 libs/*/_build/
 libs/*/deps/
+libs/*/doc/
+libs/*/mix.lock
 libs/*/*.tar
 *.beam
 erl_crash.dump

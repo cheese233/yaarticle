@@ -1,0 +1,57 @@
+# BeamJS
+
+Pure Elixir `.beam -> ESTree JS AST` AOT compiler and `Code.eval_string`-style compiler targeting a tree-shakeable browser BEAM VM (`@beam-js/runtime`).
+
+## Features
+
+- **Zero runtime dependencies** — uses only Elixir and Erlang/OTP (`:beam_lib`, `:compiler`, `:json`).
+- **AOT `.beam` Compiler (`BeamJS.AOT`)** — compiles BEAM bytecode to standard ESTree AST (`Program` map or JSON) with `try/catch`, bit-level binary matching, ESTree `loc` source tracking, call-graph DCE, and named BIF imports for tree-shaking.
+- **Isolated `BeamJS.Kernel`** — safe, browser-targetable Elixir kernel subset.
+- **Opt-in JS & DOM FFI (`BeamJS.JS`, `BeamJS.DOM`)** — DOM queries, event binding, island slot diffing (`bind_island/2`, `patch_slots/2`, `cleanup/1`).
+- **Dynamic Eval (`BeamJS.Eval`)** — compiles Elixir source strings to ESTree AST on the fly.
+
+## Installation
+
+Add `beam_js` to your list of dependencies in `mix.exs`:
+
+```elixir
+def deps do
+  [
+    {:beam_js, "~> 0.1.0"}
+  ]
+end
+```
+
+## Quick Start
+
+```elixir
+require BeamJS
+
+ast_json =
+  BeamJS.compile module: MyApp.Client, entry: {:main, 0}, format: :json do
+    def main do
+      1 + 2
+    end
+  end
+```
+
+To compile with browser FFI modules:
+
+```elixir
+BeamJS.compile(
+  module: MyApp.Widget,
+  entry: {:main, 0},
+  extra_modules: [BeamJS.JS, BeamJS.DOM],
+  format: :json
+) do
+  alias BeamJS.DOM
+
+  def main do
+    DOM.set_text(DOM.query("#status"), "Ready")
+  end
+end
+```
+
+## License
+
+ISC — see [LICENSE](LICENSE).

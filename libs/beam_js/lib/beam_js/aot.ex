@@ -1,7 +1,7 @@
 defmodule BeamJS.AOT do
   @moduledoc """
   Pure Elixir `.beam` -> ESTree JS AST AOT compiler.
-  Disassembles OTP 29 `.beam` binaries using `:beam_disasm.file/1`, performs
+  Disassembles OTP 29 `.beam` binaries using Erlang's `:beam_disasm`, performs
   call-graph dead-function elimination (DCE), and emits a tree-shakeable
   ESTree `Program` AST with named imports for only the used runtime helpers
   and BIFs.

@@ -33,7 +33,7 @@ defmodule Pnpm.MixProject do
 
   defp package do
     [
-      licenses: ["MIT"],
+      licenses: ["ISC"],
       links: %{"GitHub" => "https://github.com/cheese233/yaarticle"},
       files: ~w(lib mix.exs)
     ]
