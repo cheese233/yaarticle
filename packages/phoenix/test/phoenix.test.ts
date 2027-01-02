@@ -307,7 +307,7 @@ File.write!(${JSON.stringify(htmlPath)}, html)
       btn.click();
       await new Promise((r) => setTimeout(r, 80));
       expect(countSpan.textContent).toBe("11");
-      expect(statusSpan.textContent).toBe("已赞！");
+      expect(statusSpan.textContent).toBe("感谢赞同");
 
       // Second click fails on server -> error & stacktrace passed through to console.error, count preserved
       btn.click();

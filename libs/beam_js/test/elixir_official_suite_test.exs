@@ -7,18 +7,18 @@ defmodule BeamJS.ElixirOfficialSuiteTest do
   alias BeamJS.TestSupport.OfficialSuiteRunner
 
   @official_fixtures [
-    {"kernel_test.exs", 50},
-    {"kernel/binary_test.exs", 20},
-    {"kernel/charlist_test.exs", 2},
-    {"kernel/comprehension_test.exs", 30},
-    {"kernel/defaults_test.exs", 2},
-    {"kernel/fn_test.exs", 12},
-    {"kernel/guard_test.exs", 4},
-    {"kernel/macros_test.exs", 2},
-    {"kernel/raise_test.exs", 14},
-    {"kernel/sigils_test.exs", 9},
-    {"kernel/special_forms_test.exs", 2},
-    {"kernel/with_test.exs", 11}
+    {"kernel_test.fixture", 50},
+    {"kernel/binary_test.fixture", 20},
+    {"kernel/charlist_test.fixture", 2},
+    {"kernel/comprehension_test.fixture", 30},
+    {"kernel/defaults_test.fixture", 2},
+    {"kernel/fn_test.fixture", 12},
+    {"kernel/guard_test.fixture", 4},
+    {"kernel/macros_test.fixture", 2},
+    {"kernel/raise_test.fixture", 14},
+    {"kernel/sigils_test.fixture", 9},
+    {"kernel/special_forms_test.fixture", 2},
+    {"kernel/with_test.fixture", 11}
   ]
 
   for {fixture, min_passed} <- @official_fixtures do
