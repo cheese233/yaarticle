@@ -64,6 +64,9 @@ export const bif_erlang_exit_signal_2: BeamFn = bif_erlang_exit_2;
 export const bif_erlang_exit_signal_3: BeamFn = bif_erlang_exit_3;
 
 export const bif_erlang_raise_2: BeamFn = (_vm, _p, [stack, reason]) => {
+  if (stack instanceof BeamError) {
+    throw new BeamError(reason, stack.message, stack.kind, stack.stacktrace);
+  }
   throw new BeamError(reason, `BEAM raise: ${formatTerm(reason)}`, "error", stack);
 };
 

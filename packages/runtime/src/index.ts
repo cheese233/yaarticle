@@ -4,6 +4,7 @@ export * from "./terms.js";
 export * from "./scheduler.js";
 export * from "./vm.js";
 export * from "./bifs.js";
+export * from "./kernel/index.js";
 export * from "./js_ffi.js";
 
 export interface CreateVMOptions {

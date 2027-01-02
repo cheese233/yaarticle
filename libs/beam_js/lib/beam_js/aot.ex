@@ -16,9 +16,18 @@ defmodule BeamJS.AOT do
                      "beamMap",
                      "binary",
                      "binaryFromString",
+                     "bitstring",
+                     "bsGetTail",
+                     "bsMatchBytes",
                      "bsMatchEq",
                      "bsMatchString",
+                     "bsReadBinary",
+                     "bsReadFloat",
                      "bsReadInt",
+                     "bsReadUtf8",
+                     "bsReadUtf16",
+                     "bsReadUtf32",
+                     "bsSkipBits",
                      "bsStartMatch",
                      "compareTerm",
                      "cons",
@@ -29,6 +38,7 @@ defmodule BeamJS.AOT do
                      "formatTerm",
                      "isAtom",
                      "isBinary",
+                     "isBitstring",
                      "isBoolean",
                      "isCons",
                      "isFloat",
@@ -39,6 +49,7 @@ defmodule BeamJS.AOT do
                      "isNil",
                      "isNumber",
                      "isPid",
+                     "isPort",
                      "isRef",
                      "isTuple",
                      "makeFun",
@@ -50,7 +61,27 @@ defmodule BeamJS.AOT do
                      "tuple"
                    ])
 
-  @bif_modules MapSet.new([:erlang, :maps, :lists, :binary, :string, :beam_js_ffi])
+  @bif_modules MapSet.new([
+                 :erlang,
+                 :maps,
+                 :lists,
+                 :binary,
+                 :string,
+                 :math,
+                 :unicode,
+                 :beam_js_ffi,
+                 :beam_js_kernel_access,
+                 :beam_js_kernel_inspect,
+                 :beam_js_kernel_regex,
+                 :beam_js_kernel_struct,
+                 :beam_js_kernel_slice,
+                 :beam_js_kernel_convert,
+                 :beam_js_kernel_timeout,
+                 :beam_js_kernel_exception,
+                 :beam_js_kernel_membership,
+                 :elixir_erl_pass,
+                 Exception
+               ])
 
   @bif_name_map %{
     "+" => "add",
@@ -203,6 +234,7 @@ defmodule BeamJS.AOT do
         {{mod, name, arity}, insns}
       end
 
+    # Include any __struct__/0,1 or exception/1 defined on user modules if referenced via atoms
     {reachable, bifs} = bfs_reachable([root_mfa], fn_index, MapSet.new(), MapSet.new())
 
     kept =
@@ -231,7 +263,7 @@ defmodule BeamJS.AOT do
           bfs_reachable(rest, fn_index, visited, bifs)
 
         insns ->
-          {called_mfas, called_bifs} = scan_insns_deps(insns)
+          {called_mfas, called_bifs} = scan_insns_deps(insns, fn_index)
           bifs = Enum.reduce(called_bifs, bifs, &MapSet.put(&2, &1))
           bfs_reachable(called_mfas ++ rest, fn_index, visited, bifs)
       end
@@ -239,18 +271,27 @@ defmodule BeamJS.AOT do
   end
 
   defp collect_all_bifs(disassembled) do
+    fn_index =
+      for {mod, fns} <- disassembled,
+          {:function, name, arity, _entry, insns} <- fns,
+          into: %{} do
+        {{mod, name, arity}, insns}
+      end
+
     disassembled
     |> Enum.flat_map(fn {_mod, fns} ->
       Enum.flat_map(fns, fn {:function, _name, _arity, _entry, insns} ->
-        {_mfas, bifs} = scan_insns_deps(insns)
+        {_mfas, bifs} = scan_insns_deps(insns, fn_index)
         bifs
       end)
     end)
     |> Enum.uniq()
   end
 
-  defp scan_insns_deps(insns) do
+  defp scan_insns_deps(insns, fn_index) do
     Enum.reduce(insns, {[], []}, fn insn, {mfas, bifs} ->
+      {mfas, bifs} = scan_literal_deps(insn, fn_index, mfas, bifs)
+
       case insn do
         {:call, _, mfa} ->
           {[mfa | mfas], bifs}
@@ -288,6 +329,38 @@ defmodule BeamJS.AOT do
     end)
   end
 
+  # Scan literals for captured external functions (&Mod.fun/arity) and struct/exception module atoms
+  defp scan_literal_deps({:literal, fun}, _fn_index, mfas, bifs) when is_function(fun) do
+    info = Function.info(fun)
+
+    if info[:type] == :external do
+      add_ext_dep({info[:module], info[:name], info[:arity]}, mfas, bifs)
+    else
+      {mfas, bifs}
+    end
+  end
+
+  defp scan_literal_deps({:atom, mod}, fn_index, mfas, bifs) when is_atom(mod) do
+    # Keep __struct__/0,1 and exception/1 on user modules referenced by atom
+    extra =
+      [{mod, :__struct__, 0}, {mod, :__struct__, 1}, {mod, :exception, 1}, {mod, :message, 1}]
+      |> Enum.filter(&Map.has_key?(fn_index, &1))
+
+    {extra ++ mfas, bifs}
+  end
+
+  defp scan_literal_deps(tuple, fn_index, mfas, bifs) when is_tuple(tuple) do
+    tuple
+    |> Tuple.to_list()
+    |> Enum.reduce({mfas, bifs}, fn el, {m, b} -> scan_literal_deps(el, fn_index, m, b) end)
+  end
+
+  defp scan_literal_deps(list, fn_index, mfas, bifs) when is_list(list) do
+    Enum.reduce(list, {mfas, bifs}, fn el, {m, b} -> scan_literal_deps(el, fn_index, m, b) end)
+  end
+
+  defp scan_literal_deps(_, _fn_index, mfas, bifs), do: {mfas, bifs}
+
   defp add_ext_dep({mod, _fun, _arity} = mfa, mfas, bifs) do
     if MapSet.member?(@bif_modules, mod) do
       {mfas, [mfa | bifs]}
@@ -297,7 +370,7 @@ defmodule BeamJS.AOT do
   end
 
   defp bif_export_name(mod, fun, arity) do
-    mod_str = Atom.to_string(mod)
+    mod_str = mod |> Atom.to_string() |> String.replace(".", "_")
     fun_str = Atom.to_string(fun)
     encoded = Map.get(@bif_name_map, fun_str, fun_str)
     "bif_#{mod_str}_#{encoded}_#{arity}"
@@ -312,7 +385,6 @@ defmodule BeamJS.AOT do
   end
 
   defp walk_ast_ids(%{type: "MemberExpression", object: obj, computed: false}, acc) do
-    # Only walk the object; non-computed property name is not a free identifier
     walk_ast_ids(obj, acc)
   end
 
@@ -360,6 +432,12 @@ defmodule BeamJS.AOT do
             {:line, line_info}, {acc, cur_loc} ->
               {acc, parse_line_loc(line_info) || cur_loc}
 
+            {:executable_line, _, _}, {acc, cur_loc} ->
+              {acc, cur_loc}
+
+            {:debug_line, _, _, _, _}, {acc, cur_loc} ->
+              {acc, cur_loc}
+
             insn, {acc, cur_loc} ->
               emitted =
                 emit_insn(insn, mod_name, fun_name, arity)
@@ -388,17 +466,30 @@ defmodule BeamJS.AOT do
 
     loop_body =
       if has_try do
+        is_beam_err = E.binary("instanceof", E.id("_err"), rt_id("BeamError"))
+
         catch_handler = [
           E.if_stmt(
             E.binary(">", E.member(E.id("_cs"), "length"), E.lit(0)),
             [
               E.expr_stmt(E.assign(E.id("pc"), E.call(E.member(E.id("_cs"), "pop"), []))),
-              E.expr_stmt(E.assign(x_reg(0), rt_call("atom", [E.lit("error")]))),
+              E.expr_stmt(
+                E.assign(
+                  x_reg(0),
+                  rt_call("atom", [
+                    E.conditional(
+                      is_beam_err,
+                      E.logical("||", E.member(E.id("_err"), "kind"), E.lit("error")),
+                      E.lit("error")
+                    )
+                  ])
+                )
+              ),
               E.expr_stmt(
                 E.assign(
                   x_reg(1),
                   E.conditional(
-                    E.binary("instanceof", E.id("_err"), rt_id("BeamError")),
+                    is_beam_err,
                     E.member(E.id("_err"), "reason"),
                     rt_call("binaryFromString", [
                       E.call(E.id("String"), [
@@ -505,6 +596,8 @@ defmodule BeamJS.AOT do
   defp emit_insn({:deallocate, _}, _, _, _), do: []
   defp emit_insn({:allocate, _, _}, _, _, _), do: []
   defp emit_insn({:allocate_heap, _, _, _}, _, _, _), do: []
+  defp emit_insn(:int_code_end, _, _, _), do: []
+  defp emit_insn(:nif_start, _, _, _), do: []
 
   defp emit_insn({:allocate_zero, n, _}, _, _, _) do
     Enum.map(0..(n - 1), fn i ->
@@ -557,7 +650,16 @@ defmodule BeamJS.AOT do
   end
 
   defp emit_insn({:bif, :fdiv, _fail, [a, b], dst}, _, _, _) do
-    [E.expr_stmt(E.assign(emit_dst(dst), E.binary("/", emit_val(a), emit_val(b))))]
+    [
+      E.block([
+        E.var_decl("const", "_fd", E.binary("/", emit_val(a), emit_val(b))),
+        E.if_stmt(
+          E.unary("!", E.call(E.member(E.id("Number"), "isFinite"), [E.id("_fd")])),
+          [E.throw_stmt(E.new_expr(rt_id("BeamError"), [rt_call("atom", [E.lit("badarith")])]))]
+        ),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_fd")))
+      ])
+    ]
   end
 
   defp emit_insn({:bif, :fnegate, _fail, [a], dst}, _, _, _) do
@@ -623,31 +725,57 @@ defmodule BeamJS.AOT do
 
   defp emit_insn({:call_fun, arity}, _, _, _) do
     [
-      E.expr_stmt(
-        E.assign(
-          x_reg(0),
-          E.await_expr(
-            E.call(E.member(E.id("vm"), "callFun"), [E.id("proc"), x_reg(arity), emit_x_args(arity)])
+      E.block([
+        E.var_decl("const", "_fn", x_reg(arity)),
+        E.if_stmt(
+          E.unary("!", rt_call("isFun", [E.id("_fn")])),
+          [
+            E.throw_stmt(
+              E.new_expr(rt_id("BeamError"), [
+                rt_call("tuple", [rt_call("atom", [E.lit("badfun")]), E.id("_fn")])
+              ])
+            )
+          ]
+        ),
+        E.expr_stmt(
+          E.assign(
+            x_reg(0),
+            E.await_expr(
+              E.call(E.member(E.id("vm"), "callFun"), [E.id("proc"), E.id("_fn"), emit_x_args(arity)])
+            )
           )
         )
-      )
+      ])
     ]
   end
 
   defp emit_insn({:call_fun2, _tag, arity, fun_reg}, _, _, _) do
     [
-      E.expr_stmt(
-        E.assign(
-          x_reg(0),
-          E.await_expr(
-            E.call(E.member(E.id("vm"), "callFun"), [
-              E.id("proc"),
-              emit_val(fun_reg),
-              emit_x_args(arity)
-            ])
+      E.block([
+        E.var_decl("const", "_fn", emit_val(fun_reg)),
+        E.if_stmt(
+          E.unary("!", rt_call("isFun", [E.id("_fn")])),
+          [
+            E.throw_stmt(
+              E.new_expr(rt_id("BeamError"), [
+                rt_call("tuple", [rt_call("atom", [E.lit("badfun")]), E.id("_fn")])
+              ])
+            )
+          ]
+        ),
+        E.expr_stmt(
+          E.assign(
+            x_reg(0),
+            E.await_expr(
+              E.call(E.member(E.id("vm"), "callFun"), [
+                E.id("proc"),
+                E.id("_fn"),
+                emit_x_args(arity)
+              ])
+            )
           )
         )
-      )
+      ])
     ]
   end
 
@@ -720,7 +848,177 @@ defmodule BeamJS.AOT do
     emit_bif(bif_name, fail, args, dst)
   end
 
-  # ---- Tests & Selects ----
+  # ---- Binary pattern matching test instructions (5- and 6-tuple forms) ----
+
+  defp emit_insn({:test, :has_map_fields, {:f, fail}, map_reg, {:list, keys}}, _, _, _) do
+    mv = emit_val(map_reg)
+
+    cond_expr =
+      Enum.reduce(keys, rt_call("isMap", [mv]), fn k, acc ->
+        E.logical("&&", acc, rt_call("mapHasKey", [mv, emit_val(k)]))
+      end)
+
+    [E.if_stmt(E.unary("!", cond_expr), jump_to(fail))]
+  end
+
+  defp emit_insn({:test, :bs_start_match3, {:f, fail}, _live, [src], dst}, _, _, _) do
+    [
+      E.block([
+        E.var_decl("const", "_bs", rt_call("bsStartMatch", [emit_val(src)])),
+        E.if_stmt(E.binary("===", E.id("_bs"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bs")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:test, :bs_start_match4, {:f, fail}, _live, src, dst}, _, _, _) do
+    [
+      E.block([
+        E.var_decl("const", "_bs", rt_call("bsStartMatch", [emit_val(src)])),
+        E.if_stmt(E.binary("===", E.id("_bs"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bs")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:test, :bs_start_match4, {:atom, _}, _live, src, dst}, _, _, _) do
+    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("bsStartMatch", [emit_val(src)])))]
+  end
+
+  defp emit_insn(
+         {:test, :bs_get_integer2, {:f, fail}, _live, [ctx_reg, size_reg, unit, flags], dst},
+         _,
+         _,
+         _
+       ) do
+    {signed, little} = parse_field_flags(flags)
+    bits_expr = bs_bits_expr(size_reg, unit)
+
+    [
+      E.block([
+        E.var_decl(
+          "const",
+          "_bi",
+          rt_call("bsReadInt", [emit_val(ctx_reg), bits_expr, E.lit(signed), E.lit(little)])
+        ),
+        E.if_stmt(E.binary("===", E.id("_bi"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bi")))
+      ])
+    ]
+  end
+
+  defp emit_insn(
+         {:test, :bs_get_float2, {:f, fail}, _live, [ctx_reg, size_reg, unit, flags], dst},
+         _,
+         _,
+         _
+       ) do
+    {_signed, little} = parse_field_flags(flags)
+    bits_expr = bs_bits_expr(size_reg, unit)
+
+    [
+      E.block([
+        E.var_decl(
+          "const",
+          "_bf",
+          rt_call("bsReadFloat", [emit_val(ctx_reg), bits_expr, E.lit(little)])
+        ),
+        E.if_stmt(E.binary("===", E.id("_bf"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bf")))
+      ])
+    ]
+  end
+
+  defp emit_insn(
+         {:test, :bs_get_binary2, {:f, fail}, _live, [ctx_reg, size_reg, unit, _flags], dst},
+         _,
+         _,
+         _
+       ) do
+    ctx = emit_val(ctx_reg)
+
+    case size_reg do
+      {:atom, :all} ->
+        rem_bits = E.binary("-", E.member(ctx, "bitLength"), E.member(ctx, "bitPos"))
+
+        check_unit =
+          if unit > 1 do
+            [E.if_stmt(E.binary("!==", E.binary("%", rem_bits, E.lit(unit)), E.lit(0)), jump_to(fail))]
+          else
+            []
+          end
+
+        check_unit ++
+          [
+            E.expr_stmt(E.assign(emit_dst(dst), rt_call("bsGetTail", [ctx]))),
+            E.expr_stmt(E.assign(E.member(ctx, "bitPos"), E.member(ctx, "bitLength")))
+          ]
+
+      _ ->
+        bits_expr = bs_bits_expr(size_reg, unit)
+
+        [
+          E.block([
+            E.var_decl("const", "_bb", rt_call("bsReadBinary", [ctx, bits_expr])),
+            E.if_stmt(E.binary("===", E.id("_bb"), E.lit(:null)), jump_to(fail)),
+            E.expr_stmt(E.assign(emit_dst(dst), E.id("_bb")))
+          ])
+        ]
+    end
+  end
+
+  defp emit_insn({:test, :bs_get_utf8, {:f, fail}, [ctx_reg, _live, _flags, dst]}, _, _, _) do
+    [
+      E.block([
+        E.var_decl("const", "_u8", rt_call("bsReadUtf8", [emit_val(ctx_reg)])),
+        E.if_stmt(E.binary("===", E.id("_u8"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_u8")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:test, :bs_get_utf16, {:f, fail}, [ctx_reg, _live, flags, dst]}, _, _, _) do
+    {_signed, little} = parse_field_flags(flags)
+
+    [
+      E.block([
+        E.var_decl("const", "_u16", rt_call("bsReadUtf16", [emit_val(ctx_reg), E.lit(little)])),
+        E.if_stmt(E.binary("===", E.id("_u16"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_u16")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:test, :bs_get_utf32, {:f, fail}, [ctx_reg, _live, flags, dst]}, _, _, _) do
+    {_signed, little} = parse_field_flags(flags)
+
+    [
+      E.block([
+        E.var_decl("const", "_u32", rt_call("bsReadUtf32", [emit_val(ctx_reg), E.lit(little)])),
+        E.if_stmt(E.binary("===", E.id("_u32"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_u32")))
+      ])
+    ]
+  end
+
+  defp emit_insn({:test, :bs_skip_bits2, {:f, fail}, [ctx_reg, size_reg, unit, _flags]}, _, _, _) do
+    bits_expr = bs_bits_expr(size_reg, unit)
+
+    [
+      E.if_stmt(
+        E.unary("!", rt_call("bsSkipBits", [emit_val(ctx_reg), bits_expr])),
+        jump_to(fail)
+      )
+    ]
+  end
+
+  defp emit_insn({:test, :bs_test_unit, {:f, fail}, [ctx_reg, unit]}, _, _, _) do
+    ctx = emit_val(ctx_reg)
+    rem_bits = E.binary("-", E.member(ctx, "bitLength"), E.member(ctx, "bitPos"))
+    [E.if_stmt(E.binary("!==", E.binary("%", rem_bits, E.lit(unit)), E.lit(0)), jump_to(fail))]
+  end
+
+  # ---- General Tests & Selects ----
 
   defp emit_insn({:test, pred, {:f, fail}, args}, _, _, _) do
     [E.if_stmt(E.unary("!", emit_test_cond(pred, args)), jump_to(fail))]
@@ -962,31 +1260,7 @@ defmodule BeamJS.AOT do
     [E.expr_stmt(E.call(E.member(E.id("proc"), "resetScan"), []))]
   end
 
-  # ---- Binary pattern matching (OTP 29 bs_start_match3/4, bs_match, bs_test_tail2) ----
-
-  defp emit_insn({:test, :bs_start_match3, {:f, fail}, _live, [src], dst}, _, _, _) do
-    [
-      E.block([
-        E.var_decl("const", "_bs", rt_call("bsStartMatch", [emit_val(src)])),
-        E.if_stmt(E.binary("===", E.id("_bs"), E.lit(:null)), jump_to(fail)),
-        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bs")))
-      ])
-    ]
-  end
-
-  defp emit_insn({:test, :bs_start_match4, {:f, fail}, _live, src, dst}, _, _, _) do
-    [
-      E.block([
-        E.var_decl("const", "_bs", rt_call("bsStartMatch", [emit_val(src)])),
-        E.if_stmt(E.binary("===", E.id("_bs"), E.lit(:null)), jump_to(fail)),
-        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bs")))
-      ])
-    ]
-  end
-
-  defp emit_insn({:test, :bs_start_match4, {:atom, _}, _live, src, dst}, _, _, _) do
-    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("bsStartMatch", [emit_val(src)])))]
-  end
+  # ---- Binary pattern matching & construction (OTP 29) ----
 
   defp emit_insn({:bs_match, {:f, fail}, ctx_reg, {:commands, cmds}}, _, _, _) do
     ctx = emit_val(ctx_reg)
@@ -1002,13 +1276,8 @@ defmodule BeamJS.AOT do
   end
 
   defp emit_insn({:bs_get_tail, ctx_reg, dst, _live}, _, _, _) do
-    ctx = emit_val(ctx_reg)
-    byte_pos = E.binary(">>", E.member(ctx, "bitPos"), E.lit(3))
-    slice = E.call(E.member(E.member(ctx, "bytes"), "slice"), [byte_pos])
-    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("binary", [slice])))]
+    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("bsGetTail", [emit_val(ctx_reg)])))]
   end
-
-  # ---- Binary construction (OTP 29 bs_create_bin) ----
 
   defp emit_insn({:bs_create_bin, {:f, fail}, _heap, _live, _unit, dst, {:list, segs}}, _, _, _) do
     call_expr = E.call(E.member(E.id("vm"), "bsCreateBin"), [E.array(parse_bs_segments(segs))])
@@ -1021,7 +1290,7 @@ defmodule BeamJS.AOT do
     end
   end
 
-  # ---- Try / Catch ----
+  # ---- Try / Catch / Stacktrace ----
 
   defp emit_insn({:try, reg, {:f, handler_lbl}}, _, _, _) do
     [
@@ -1057,7 +1326,59 @@ defmodule BeamJS.AOT do
   end
 
   defp emit_insn({:catch_end, _reg}, _, _, _) do
-    [E.expr_stmt(E.call(E.member(E.id("_cs"), "pop"), []))]
+    [
+      E.expr_stmt(E.call(E.member(E.id("_cs"), "pop"), [])),
+      E.if_stmt(
+        E.binary("instanceof", x_reg(2), rt_id("BeamError")),
+        [
+          E.if_stmt(
+            E.binary("===", E.member(x_reg(0), "name"), E.lit("throw")),
+            [E.expr_stmt(E.assign(x_reg(0), x_reg(1)))],
+            [
+              E.expr_stmt(
+                E.assign(
+                  x_reg(0),
+                  rt_call("tuple", [rt_call("atom", [E.lit("EXIT")]), x_reg(1)])
+                )
+              )
+            ]
+          )
+        ]
+      )
+    ]
+  end
+
+  defp emit_insn(:build_stacktrace, _, _, _) do
+    # Convert raw exception in x[0] to BEAM stacktrace list (empty list if none)
+    [
+      E.expr_stmt(
+        E.assign(
+          x_reg(0),
+          E.conditional(
+            E.logical(
+              "&&",
+              E.binary("instanceof", x_reg(0), rt_id("BeamError")),
+              E.member(x_reg(0), "stacktrace")
+            ),
+            E.member(x_reg(0), "stacktrace"),
+            rt_id("NIL")
+          )
+        )
+      )
+    ]
+  end
+
+  defp emit_insn(:raw_raise, _, _, _) do
+    [
+      E.throw_stmt(
+        E.new_expr(rt_id("BeamError"), [
+          x_reg(1),
+          E.binary("+", E.lit("BEAM raise: "), rt_call("formatTerm", [x_reg(1)])),
+          E.conditional(rt_call("isAtom", [x_reg(0)]), E.member(x_reg(0), "name"), E.lit("error")),
+          x_reg(2)
+        ])
+      )
+    ]
   end
 
   # ---- Error instructions ----
@@ -1083,6 +1404,19 @@ defmodule BeamJS.AOT do
         E.new_expr(rt_id("BeamError"), [
           rt_call("tuple", [rt_call("atom", [E.lit("case_clause")]), v]),
           E.binary("+", E.lit("case_clause: "), rt_call("formatTerm", [v]))
+        ])
+      )
+    ]
+  end
+
+  defp emit_insn({:badrecord, val}, _, _, _) do
+    v = emit_val(val)
+
+    [
+      E.throw_stmt(
+        E.new_expr(rt_id("BeamError"), [
+          rt_call("tuple", [rt_call("atom", [E.lit("badrecord")]), v]),
+          E.binary("+", E.lit("badrecord: "), rt_call("formatTerm", [v]))
         ])
       )
     ]
@@ -1189,9 +1523,10 @@ defmodule BeamJS.AOT do
   defp emit_test_cond(:is_nonempty_list, [a]), do: rt_call("isCons", [emit_val(a)])
   defp emit_test_cond(:is_list, [a]), do: rt_call("isList", [emit_val(a)])
   defp emit_test_cond(:is_binary, [a]), do: rt_call("isBinary", [emit_val(a)])
-  defp emit_test_cond(:is_bitstring, [a]), do: rt_call("isBinary", [emit_val(a)])
+  defp emit_test_cond(:is_bitstring, [a]), do: rt_call("isBitstring", [emit_val(a)])
   defp emit_test_cond(:is_map, [a]), do: rt_call("isMap", [emit_val(a)])
   defp emit_test_cond(:is_pid, [a]), do: rt_call("isPid", [emit_val(a)])
+  defp emit_test_cond(:is_port, [a]), do: rt_call("isPort", [emit_val(a)])
   defp emit_test_cond(:is_reference, [a]), do: rt_call("isRef", [emit_val(a)])
   defp emit_test_cond(:is_function, [a]), do: rt_call("isFun", [emit_val(a)])
 
@@ -1210,56 +1545,86 @@ defmodule BeamJS.AOT do
 
   defp emit_test_cond(:bs_test_tail2, [ctx_reg, bits]) do
     ctx = emit_val(ctx_reg)
-
-    rem_bits =
-      E.binary(
-        "-",
-        E.binary("*", E.member(E.member(ctx, "bytes"), "length"), E.lit(8)),
-        E.member(ctx, "bitPos")
-      )
-
+    rem_bits = E.binary("-", E.member(ctx, "bitLength"), E.member(ctx, "bitPos"))
     E.binary("===", rem_bits, E.lit(bits))
   end
 
   defp emit_test_cond(:bs_match_string, [ctx_reg, _bits, {:string, str}]) do
-    str_bin = if is_list(str), do: List.to_string(str), else: str
-    rt_call("bsMatchString", [emit_val(ctx_reg), E.lit(str_bin)])
+    bytes = binary_to_byte_list(str)
+    rt_call("bsMatchBytes", [emit_val(ctx_reg), E.array(Enum.map(bytes, &E.lit/1))])
   end
 
   defp emit_test_cond(pred, args) do
     raise "Unsupported BEAM test predicate #{inspect(pred)} with args #{inspect(args)}"
   end
 
-  defp emit_bs_match_cmd({:ensure_at_least, bits, _unit}, ctx, fail) do
-    rem_bits =
-      E.binary(
-        "-",
-        E.binary("*", E.member(E.member(ctx, "bytes"), "length"), E.lit(8)),
-        E.member(ctx, "bitPos")
-      )
+  defp parse_field_flags({:field_flags, list}) when is_list(list) do
+    {:signed in list, :little in list}
+  end
 
-    [E.if_stmt(E.binary("<", rem_bits, E.lit(bits)), jump_to(fail))]
+  defp parse_field_flags({:literal, list}) when is_list(list) do
+    {:signed in list, :little in list}
+  end
+
+  defp parse_field_flags(_), do: {false, false}
+
+  defp bs_bits_expr({:integer, n}, unit), do: E.lit(n * unit)
+
+  defp bs_bits_expr(size_reg, unit) do
+    E.binary("*", E.call(E.id("Number"), [emit_val(size_reg)]), E.lit(unit))
+  end
+
+  defp binary_to_byte_list(bin) when is_binary(bin), do: :binary.bin_to_list(bin)
+  defp binary_to_byte_list(list) when is_list(list), do: list
+
+  defp emit_bs_match_cmd({:ensure_at_least, bits, unit}, ctx, fail) do
+    rem_bits = E.binary("-", E.member(ctx, "bitLength"), E.member(ctx, "bitPos"))
+
+    base = [E.if_stmt(E.binary("<", rem_bits, E.lit(bits)), jump_to(fail))]
+
+    if unit > 1 do
+      base ++
+        [
+          E.if_stmt(
+            E.binary("!==", E.binary("%", E.binary("-", rem_bits, E.lit(bits)), E.lit(unit)), E.lit(0)),
+            jump_to(fail)
+          )
+        ]
+    else
+      base
+    end
   end
 
   defp emit_bs_match_cmd({:ensure_exactly, bits}, ctx, fail) do
-    rem_bits =
-      E.binary(
-        "-",
-        E.binary("*", E.member(E.member(ctx, "bytes"), "length"), E.lit(8)),
-        E.member(ctx, "bitPos")
-      )
-
+    rem_bits = E.binary("-", E.member(ctx, "bitLength"), E.member(ctx, "bitPos"))
     [E.if_stmt(E.binary("!==", rem_bits, E.lit(bits)), jump_to(fail))]
   end
 
-  defp emit_bs_match_cmd({:integer, _live, _flags, bits, unit, dst}, ctx, fail) do
+  defp emit_bs_match_cmd({:integer, _live, flags, bits, unit, dst}, ctx, fail) do
     total_bits = bits * unit
+    {signed, little} = parse_field_flags(flags)
 
     [
       E.block([
-        E.var_decl("const", "_bi", rt_call("bsReadInt", [ctx, E.lit(total_bits)])),
+        E.var_decl(
+          "const",
+          "_bi",
+          rt_call("bsReadInt", [ctx, E.lit(total_bits), E.lit(signed), E.lit(little)])
+        ),
         E.if_stmt(E.binary("===", E.id("_bi"), E.lit(:null)), jump_to(fail)),
         E.expr_stmt(E.assign(emit_dst(dst), E.id("_bi")))
+      ])
+    ]
+  end
+
+  defp emit_bs_match_cmd({:binary, _live, _flags, size, unit, dst}, ctx, fail) do
+    total_bits = size * unit
+
+    [
+      E.block([
+        E.var_decl("const", "_bb", rt_call("bsReadBinary", [ctx, E.lit(total_bits)])),
+        E.if_stmt(E.binary("===", E.id("_bb"), E.lit(:null)), jump_to(fail)),
+        E.expr_stmt(E.assign(emit_dst(dst), E.id("_bb")))
       ])
     ]
   end
@@ -1273,14 +1638,23 @@ defmodule BeamJS.AOT do
     ]
   end
 
+  defp emit_bs_match_cmd({:string, _live, str}, ctx, fail) do
+    bytes = binary_to_byte_list(str)
+
+    [
+      E.if_stmt(
+        E.unary("!", rt_call("bsMatchBytes", [ctx, E.array(Enum.map(bytes, &E.lit/1))])),
+        jump_to(fail)
+      )
+    ]
+  end
+
   defp emit_bs_match_cmd({:skip, bits}, ctx, _fail) do
     [E.expr_stmt(E.assign(E.member(ctx, "bitPos"), E.binary("+", E.member(ctx, "bitPos"), E.lit(bits))))]
   end
 
   defp emit_bs_match_cmd({:get_tail, _live, _unit, dst}, ctx, _fail) do
-    byte_pos = E.binary(">>", E.member(ctx, "bitPos"), E.lit(3))
-    slice = E.call(E.member(E.member(ctx, "bytes"), "slice"), [byte_pos])
-    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("binary", [slice])))]
+    [E.expr_stmt(E.assign(emit_dst(dst), rt_call("bsGetTail", [ctx])))]
   end
 
   defp emit_bs_match_cmd(other, _ctx, _fail) do
@@ -1290,28 +1664,43 @@ defmodule BeamJS.AOT do
   defp parse_bs_segments([]), do: []
 
   defp parse_bs_segments([{:atom, :string}, _idx, _unit, _flags, {:string, str}, _size | rest]) do
-    str_bin = if is_list(str), do: List.to_string(str), else: str
+    bytes = binary_to_byte_list(str)
 
     seg =
       E.object([
-        E.prop(E.id("type"), E.lit("string")),
-        E.prop(E.id("value"), E.lit(str_bin))
+        E.prop(E.id("type"), E.lit("bytes")),
+        E.prop(E.id("value"), E.array(Enum.map(bytes, &E.lit/1)))
       ])
 
     [seg | parse_bs_segments(rest)]
   end
 
-  defp parse_bs_segments([{:atom, :binary}, _idx, _unit, _flags, src, _size | rest]) do
+  defp parse_bs_segments([{:atom, :binary}, _idx, unit, _flags, src, size | rest]) do
+    size_prop =
+      case size do
+        {:atom, :all} ->
+          [E.prop(E.id("size"), E.lit("all"))]
+
+        {:integer, n} ->
+          [E.prop(E.id("size"), E.lit(n * unit))]
+
+        _ ->
+          [E.prop(E.id("size"), E.binary("*", E.call(E.id("Number"), [emit_val(size)]), E.lit(unit)))]
+      end
+
     seg =
-      E.object([
-        E.prop(E.id("type"), E.lit("binary")),
-        E.prop(E.id("value"), emit_val(src))
-      ])
+      E.object(
+        [
+          E.prop(E.id("type"), E.lit("binary")),
+          E.prop(E.id("value"), emit_val(src))
+        ] ++ size_prop
+      )
 
     [seg | parse_bs_segments(rest)]
   end
 
-  defp parse_bs_segments([{:atom, :append}, _idx, _unit, _flags, src, _size | rest]) do
+  defp parse_bs_segments([{:atom, append_type}, _idx, _unit, _flags, src, _size | rest])
+       when append_type in [:append, :private_append] do
     seg =
       E.object([
         E.prop(E.id("type"), E.lit("append")),
@@ -1331,7 +1720,35 @@ defmodule BeamJS.AOT do
     [seg | parse_bs_segments(rest)]
   end
 
-  defp parse_bs_segments([{:atom, :integer}, _idx, unit, _flags, src, size | rest]) do
+  defp parse_bs_segments([{:atom, :utf16}, _idx, _unit, flags, src, _size | rest]) do
+    {_signed, little} = parse_field_flags(flags)
+
+    seg =
+      E.object([
+        E.prop(E.id("type"), E.lit("utf16")),
+        E.prop(E.id("value"), emit_val(src)),
+        E.prop(E.id("little"), E.lit(little))
+      ])
+
+    [seg | parse_bs_segments(rest)]
+  end
+
+  defp parse_bs_segments([{:atom, :utf32}, _idx, _unit, flags, src, _size | rest]) do
+    {_signed, little} = parse_field_flags(flags)
+
+    seg =
+      E.object([
+        E.prop(E.id("type"), E.lit("utf32")),
+        E.prop(E.id("value"), emit_val(src)),
+        E.prop(E.id("little"), E.lit(little))
+      ])
+
+    [seg | parse_bs_segments(rest)]
+  end
+
+  defp parse_bs_segments([{:atom, :integer}, _idx, unit, flags, src, size | rest]) do
+    {signed, little} = parse_field_flags(flags)
+
     size_expr =
       case size do
         {:integer, n} -> E.lit(n * unit)
@@ -1342,7 +1759,29 @@ defmodule BeamJS.AOT do
       E.object([
         E.prop(E.id("type"), E.lit("integer")),
         E.prop(E.id("value"), emit_val(src)),
-        E.prop(E.id("size"), size_expr)
+        E.prop(E.id("size"), size_expr),
+        E.prop(E.id("signed"), E.lit(signed)),
+        E.prop(E.id("little"), E.lit(little))
+      ])
+
+    [seg | parse_bs_segments(rest)]
+  end
+
+  defp parse_bs_segments([{:atom, :float}, _idx, unit, flags, src, size | rest]) do
+    {_signed, little} = parse_field_flags(flags)
+
+    size_expr =
+      case size do
+        {:integer, n} -> E.lit(n * unit)
+        _ -> E.binary("*", E.call(E.id("Number"), [emit_val(size)]), E.lit(unit))
+      end
+
+    seg =
+      E.object([
+        E.prop(E.id("type"), E.lit("float")),
+        E.prop(E.id("value"), emit_val(src)),
+        E.prop(E.id("size"), size_expr),
+        E.prop(E.id("little"), E.lit(little))
       ])
 
     [seg | parse_bs_segments(rest)]
@@ -1372,16 +1811,25 @@ defmodule BeamJS.AOT do
   defp emit_val({:fr, i}), do: E.index(E.id("fr"), E.lit(i))
   defp emit_val(nil), do: rt_id("NIL")
   defp emit_val({:integer, n}), do: E.lit(n)
-  defp emit_val({:float, f}), do: rt_call("float", [E.lit(f)])
+  defp emit_val({:float, f}), do: emit_float_literal(f)
   defp emit_val({:atom, a}), do: rt_call("atom", [E.lit(Atom.to_string(a))])
   defp emit_val({:literal, term}), do: emit_literal(term)
   defp emit_val(n) when is_integer(n), do: E.lit(n)
 
+  defp emit_float_literal(f) when is_float(f) do
+    # Preserve IEEE-754 negative zero (-0.0)
+    if <<f::float-64>> == <<-0.0::float-64>> do
+      rt_call("float", [E.unary("-", E.lit(0.0))])
+    else
+      rt_call("float", [E.lit(f)])
+    end
+  end
+
   defp emit_literal(n) when is_integer(n), do: E.lit(n)
-  defp emit_literal(f) when is_float(f), do: rt_call("float", [E.lit(f)])
+  defp emit_literal(f) when is_float(f), do: emit_float_literal(f)
   defp emit_literal(a) when is_atom(a), do: rt_call("atom", [E.lit(Atom.to_string(a))])
   defp emit_literal([]), do: rt_id("NIL")
-  defp emit_literal(list) when is_list(list), do: emit_list_literal(list)
+  defp emit_literal([h | t]), do: rt_call("cons", [emit_literal(h), emit_literal(t)])
 
   defp emit_literal(tuple) when is_tuple(tuple) do
     rt_call("tuple", tuple |> Tuple.to_list() |> Enum.map(&emit_literal/1))
@@ -1390,6 +1838,14 @@ defmodule BeamJS.AOT do
   defp emit_literal(bin) when is_binary(bin) do
     bytes = bin |> :binary.bin_to_list() |> Enum.map(&E.lit/1)
     rt_call("binary", [E.array(bytes)])
+  end
+
+  defp emit_literal(bs) when is_bitstring(bs) do
+    bits = bit_size(bs)
+    pad = rem(8 - rem(bits, 8), 8)
+    padded = <<bs::bitstring, 0::size(pad)>>
+    bytes = padded |> :binary.bin_to_list() |> Enum.map(&E.lit/1)
+    rt_call("bitstring", [E.array(bytes), E.lit(bits)])
   end
 
   defp emit_literal(map) when is_map(map) do
@@ -1401,6 +1857,15 @@ defmodule BeamJS.AOT do
     rt_call("beamMap", [E.array(entries)])
   end
 
-  defp emit_list_literal([]), do: rt_id("NIL")
-  defp emit_list_literal([h | t]), do: rt_call("cons", [emit_literal(h), emit_list_literal(t)])
+  defp emit_literal(fun) when is_function(fun) do
+    info = Function.info(fun)
+
+    rt_call("makeFun", [
+      E.lit(Atom.to_string(info[:module])),
+      E.lit(Atom.to_string(info[:name])),
+      E.lit(info[:arity]),
+      E.array([]),
+      E.lit(info[:type] == :external)
+    ])
+  end
 end

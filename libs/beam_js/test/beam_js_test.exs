@@ -101,4 +101,14 @@ defmodule BeamJSTest do
     assert String.contains?(json, ~s("beam_js_ffi"))
     refute String.contains?(json, ~s("Elixir.Kernel"))
   end
+
+  test "BeamJS.Kernel provides 100% parity with Elixir Kernel functions and macros" do
+    kf = MapSet.new(Kernel.__info__(:functions))
+    km = MapSet.new(Kernel.__info__(:macros))
+    bkf = MapSet.new(BeamJS.Kernel.__info__(:functions))
+    bkm = MapSet.new(BeamJS.Kernel.__info__(:macros))
+
+    assert MapSet.difference(kf, bkf) |> Enum.sort() == []
+    assert MapSet.difference(km, bkm) |> Enum.sort() == []
+  end
 end

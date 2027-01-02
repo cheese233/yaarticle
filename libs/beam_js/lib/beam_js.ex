@@ -45,6 +45,18 @@ defmodule BeamJS do
     module_ast =
       quote do
         defmodule unquote(mod_name) do
+          @compile {:no_warn_undefined,
+                    [
+                      :beam_js_kernel_access,
+                      :beam_js_kernel_inspect,
+                      :beam_js_kernel_regex,
+                      :beam_js_kernel_struct,
+                      :beam_js_kernel_slice,
+                      :beam_js_kernel_convert,
+                      :beam_js_kernel_timeout,
+                      :beam_js_kernel_exception,
+                      :beam_js_kernel_membership
+                    ]}
           import Kernel, only: []
           import BeamJS.Kernel
 
