@@ -3,11 +3,18 @@ import {
   BeamBinary,
   BeamFun,
   BeamTerm,
+  NIL,
+  atom,
   binary,
   binaryFromString,
-  isBinary,
+  bitSize,
+  bitstring,
+  isBitstring,
   isInteger,
+  isNumber,
   listToArray,
+  numberToFloat16,
+  toBigInt,
   toNumber
 } from "./terms.js";
 
@@ -47,21 +54,133 @@ export function isTailCall(val: unknown): val is TailCall {
   );
 }
 
+export type BeamErrorKind = "error" | "throw" | "exit";
+
 export class BeamError extends Error {
+  readonly kind: BeamErrorKind;
   readonly reason: BeamTerm;
-  constructor(reason: BeamTerm, message?: string) {
-    super(message ?? `BEAM error`);
+  readonly stacktrace: BeamTerm;
+
+  constructor(
+    reason: BeamTerm,
+    message?: string,
+    kind: BeamErrorKind = "error",
+    stacktrace: BeamTerm = NIL
+  ) {
+    super(message ?? `BEAM ${kind}`);
     this.name = "BeamError";
+    this.kind = kind;
     this.reason = reason;
+    this.stacktrace = stacktrace;
   }
 }
 
 export type BsCreateSegment =
   | { type: "string"; value: string }
-  | { type: "binary"; value: BeamTerm }
+  | { type: "bytes"; value: number[] }
+  | { type: "binary"; value: BeamTerm; size?: number | "all" }
+  | { type: "append"; value: BeamTerm }
   | { type: "utf8"; value: BeamTerm }
-  | { type: "integer"; value: BeamTerm; size: number }
-  | { type: "append"; value: BeamTerm };
+  | { type: "utf16"; value: BeamTerm; little?: boolean }
+  | { type: "utf32"; value: BeamTerm; little?: boolean }
+  | { type: "integer"; value: BeamTerm; size: number; signed?: boolean; little?: boolean }
+  | { type: "float"; value: BeamTerm; size: number; little?: boolean };
+
+class BitBuilder {
+  private bytes: number[] = [];
+  private bitLen = 0;
+
+  pushBit(bit: number): void {
+    const byteIdx = this.bitLen >> 3;
+    if (byteIdx >= this.bytes.length) {
+      this.bytes.push(0);
+    }
+    if (bit & 1) {
+      this.bytes[byteIdx] |= 1 << (7 - (this.bitLen & 7));
+    }
+    this.bitLen++;
+  }
+
+  pushByte(b: number): void {
+    const v = b & 0xff;
+    if ((this.bitLen & 7) === 0) {
+      this.bytes.push(v);
+      this.bitLen += 8;
+    } else {
+      for (let k = 7; k >= 0; k--) {
+        this.pushBit((v >> k) & 1);
+      }
+    }
+  }
+
+  pushBytes(arr: Uint8Array | number[]): void {
+    if ((this.bitLen & 7) === 0) {
+      for (let i = 0; i < arr.length; i++) {
+        this.bytes.push(arr[i] & 0xff);
+      }
+      this.bitLen += arr.length * 8;
+    } else {
+      for (let i = 0; i < arr.length; i++) {
+        this.pushByte(arr[i]);
+      }
+    }
+  }
+
+  pushBitsFromBinary(bin: BeamBinary, bitsToTake: number): void {
+    const avail = bitSize(bin);
+    if (bitsToTake > avail) {
+      throw new BeamError(atom("badarg"), "binary segment shorter than requested size");
+    }
+    if ((this.bitLen & 7) === 0 && (bitsToTake & 7) === 0) {
+      const byteCount = bitsToTake >> 3;
+      for (let i = 0; i < byteCount; i++) {
+        this.bytes.push(bin.bytes[i]);
+      }
+      this.bitLen += bitsToTake;
+      return;
+    }
+    for (let i = 0; i < bitsToTake; i++) {
+      const bit = (bin.bytes[i >> 3] >> (7 - (i & 7))) & 1;
+      this.pushBit(bit);
+    }
+  }
+
+  pushInt(val: bigint, bits: number, little: boolean): void {
+    if (bits < 0) throw new BeamError(atom("badarg"), "negative bit size");
+    if (bits === 0) return;
+    if (little && bits >= 8 && (bits & 7) === 0) {
+      const numBytes = bits >> 3;
+      let v = val;
+      for (let i = 0; i < numBytes; i++) {
+        this.pushByte(Number(v & 0xffn));
+        v >>= 8n;
+      }
+    } else if (little && bits > 8) {
+      const fullBytes = bits >> 3;
+      const remBits = bits & 7;
+      let v = val;
+      for (let i = 0; i < fullBytes; i++) {
+        this.pushByte(Number(v & 0xffn));
+        v >>= 8n;
+      }
+      for (let k = remBits - 1; k >= 0; k--) {
+        this.pushBit(Number((v >> BigInt(k)) & 1n));
+      }
+    } else {
+      for (let k = bits - 1; k >= 0; k--) {
+        this.pushBit(Number((val >> BigInt(k)) & 1n));
+      }
+    }
+  }
+
+  finish(): BeamBinary {
+    const out = new Uint8Array(this.bytes);
+    if ((this.bitLen & 7) === 0) {
+      return binary(out);
+    }
+    return bitstring(out, this.bitLen);
+  }
+}
 
 export class BeamVM {
   readonly scheduler = new Scheduler();
@@ -80,9 +199,6 @@ export class BeamVM {
     return this;
   }
 
-  /**
-   * Registers or overrides a single BIF on any existing or new module.
-   */
   registerBif(
     moduleName: string,
     fnName: string,
@@ -92,23 +208,14 @@ export class BeamVM {
     return this.registerModule(moduleName, { [`${fnName}/${arity}`]: fn });
   }
 
-  /**
-   * Merges a set of BIFs into an existing or new module (preserving existing functions).
-   */
   registerBifs(moduleName: string, functions: Record<string, BeamFn>): this {
     return this.registerModule(moduleName, functions);
   }
 
-  /**
-   * Retrieves an existing BIF implementation (useful for extensions wrapping existing BIFs).
-   */
   getBif(moduleName: string, fnName: string, arity: number): BeamFn | undefined {
     return this.modules.get(moduleName)?.get(`${fnName}/${arity}`);
   }
 
-  /**
-   * Applies a BeamExtension or setup callback to extend existing or new BIFs on this VM.
-   */
   extend(extension: BeamExtension | ((vm: BeamVM) => void)): this {
     if (typeof extension === "function") {
       extension(this);
@@ -128,12 +235,40 @@ export class BeamVM {
     return mod ? mod.has(`${fnName}/${arity}`) : false;
   }
 
+  hasModule(moduleName: string): boolean {
+    return this.modules.has(moduleName);
+  }
+
+  loadedModules(): string[] {
+    return [...this.modules.keys()];
+  }
+
+  getModuleFunctions(moduleName: string): Array<[string, number]> {
+    const mod = this.modules.get(moduleName);
+    if (!mod) return [];
+    const out: Array<[string, number]> = [];
+    for (const key of mod.keys()) {
+      const idx = key.lastIndexOf("/");
+      if (idx > 0) {
+        out.push([key.slice(0, idx), Number(key.slice(idx + 1))]);
+      }
+    }
+    return out;
+  }
+
+  deleteModule(moduleName: string): boolean {
+    return this.modules.delete(moduleName);
+  }
+
   private lookup(moduleName: string, fnName: string, arity: number): BeamFn {
     const mod = this.modules.get(moduleName);
     const key = `${fnName}/${arity}`;
     const fn = mod?.get(key);
     if (!fn) {
-      throw new Error(`Undefined BEAM function: ${moduleName}.${key}`);
+      throw new BeamError(
+        atom("undef"),
+        `Undefined BEAM function: ${moduleName}.${key}`
+      );
     }
     return fn;
   }
@@ -170,6 +305,12 @@ export class BeamVM {
     fun: BeamFun,
     args: BeamTerm[]
   ): Promise<BeamTerm> {
+    if (args.length !== fun.arity) {
+      throw new BeamError(
+        { tag: "tuple", elements: [atom("badarity"), { tag: "tuple", elements: [fun, NIL] }] },
+        `Bad arity: expected ${fun.arity}, got ${args.length}`
+      );
+    }
     // OTP make_fun3 convention: local function arity = args.length + env.length
     const fullArgs = fun.env.length > 0 ? [...args, ...fun.env] : args;
     return this.call(proc, fun.module, fun.name, fullArgs.length, fullArgs);
@@ -196,55 +337,112 @@ export class BeamVM {
   }
 
   bsCreateBin(segments: BsCreateSegment[]): BeamBinary {
-    const chunks: Uint8Array[] = [];
-    let totalLen = 0;
+    const builder = new BitBuilder();
 
     for (const seg of segments) {
-      let chunk: Uint8Array;
       switch (seg.type) {
         case "string":
-          chunk = binaryFromString(seg.value).bytes;
+          builder.pushBytes(binaryFromString(seg.value).bytes);
+          break;
+        case "bytes":
+          builder.pushBytes(seg.value);
           break;
         case "binary":
-        case "append":
-          if (!isBinary(seg.value)) {
-            throw new Error("badarg: expected binary in bs_create_bin");
+        case "append": {
+          if (!isBitstring(seg.value)) {
+            throw new BeamError(atom("badarg"), "expected bitstring in bs_create_bin");
           }
-          chunk = seg.value.bytes;
+          const avail = bitSize(seg.value);
+          const wanted =
+            seg.type === "binary" && typeof seg.size === "number" ? seg.size : avail;
+          if (wanted < 0 || wanted > avail) {
+            throw new BeamError(atom("badarg"), "invalid binary segment size");
+          }
+          builder.pushBitsFromBinary(seg.value, wanted);
           break;
+        }
         case "utf8": {
           if (!isInteger(seg.value)) {
-            throw new Error("badarg: expected integer codepoint for utf8");
+            throw new BeamError(atom("badarg"), "expected integer codepoint for utf8");
           }
           const cp = toNumber(seg.value);
-          chunk = binaryFromString(String.fromCodePoint(cp)).bytes;
+          if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+            throw new BeamError(atom("badarg"), "invalid unicode codepoint");
+          }
+          builder.pushBytes(binaryFromString(String.fromCodePoint(cp)).bytes);
+          break;
+        }
+        case "utf16": {
+          if (!isInteger(seg.value)) {
+            throw new BeamError(atom("badarg"), "expected integer codepoint for utf16");
+          }
+          const cp = toNumber(seg.value);
+          if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+            throw new BeamError(atom("badarg"), "invalid unicode codepoint");
+          }
+          const little = Boolean(seg.little);
+          if (cp < 0x10000) {
+            const buf = new Uint8Array(2);
+            new DataView(buf.buffer).setUint16(0, cp, little);
+            builder.pushBytes(buf);
+          } else {
+            const u = cp - 0x10000;
+            const hi = 0xd800 + (u >> 10);
+            const lo = 0xdc00 + (u & 0x3ff);
+            const buf = new Uint8Array(4);
+            const dv = new DataView(buf.buffer);
+            dv.setUint16(0, hi, little);
+            dv.setUint16(2, lo, little);
+            builder.pushBytes(buf);
+          }
+          break;
+        }
+        case "utf32": {
+          if (!isInteger(seg.value)) {
+            throw new BeamError(atom("badarg"), "expected integer codepoint for utf32");
+          }
+          const cp = toNumber(seg.value);
+          if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+            throw new BeamError(atom("badarg"), "invalid unicode codepoint");
+          }
+          const buf = new Uint8Array(4);
+          new DataView(buf.buffer).setUint32(0, cp, Boolean(seg.little));
+          builder.pushBytes(buf);
           break;
         }
         case "integer": {
           if (!isInteger(seg.value)) {
-            throw new Error("badarg: expected integer in bs_create_bin");
+            throw new BeamError(atom("badarg"), "expected integer in bs_create_bin");
           }
-          const byteCount = Math.max(1, Math.floor(seg.size / 8));
-          const arr = new Uint8Array(byteCount);
-          let v = BigInt(seg.value);
-          for (let i = byteCount - 1; i >= 0; i--) {
-            arr[i] = Number(v & 0xffn);
-            v >>= 8n;
+          builder.pushInt(toBigInt(seg.value), seg.size, Boolean(seg.little));
+          break;
+        }
+        case "float": {
+          if (!isNumber(seg.value)) {
+            throw new BeamError(atom("badarg"), "expected number for float segment");
           }
-          chunk = arr;
+          const num = toNumber(seg.value);
+          const little = Boolean(seg.little);
+          if (seg.size === 16) {
+            const buf = new Uint8Array(2);
+            new DataView(buf.buffer).setUint16(0, numberToFloat16(num), little);
+            builder.pushBytes(buf);
+          } else if (seg.size === 32) {
+            const buf = new Uint8Array(4);
+            new DataView(buf.buffer).setFloat32(0, num, little);
+            builder.pushBytes(buf);
+          } else if (seg.size === 64) {
+            const buf = new Uint8Array(8);
+            new DataView(buf.buffer).setFloat64(0, num, little);
+            builder.pushBytes(buf);
+          } else {
+            throw new BeamError(atom("badarg"), `invalid float size: ${seg.size}`);
+          }
           break;
         }
       }
-      chunks.push(chunk);
-      totalLen += chunk.length;
     }
 
-    const out = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const c of chunks) {
-      out.set(c, offset);
-      offset += c.length;
-    }
-    return binary(out);
+    return builder.finish();
   }
 }

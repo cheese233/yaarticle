@@ -1,4 +1,4 @@
-// BEAM Term representation in pure JS/TS
+// BEAM Term representation in pure ESNext TypeScript
 
 export interface BeamAtom {
   readonly tag: "atom";
@@ -28,6 +28,8 @@ export interface BeamCons {
 export interface BeamBinary {
   readonly tag: "binary";
   readonly bytes: Uint8Array;
+  /** Total number of bits; when omitted, equals `bytes.length * 8`. */
+  readonly bitLength?: number;
 }
 
 export interface BeamMap {
@@ -37,6 +39,11 @@ export interface BeamMap {
 
 export interface BeamPid {
   readonly tag: "pid";
+  readonly id: number;
+}
+
+export interface BeamPort {
+  readonly tag: "port";
   readonly id: number;
 }
 
@@ -51,6 +58,7 @@ export interface BeamFun {
   readonly name: string;
   readonly arity: number;
   readonly env: readonly BeamTerm[];
+  readonly external?: boolean;
 }
 
 export interface BeamJsRef {
@@ -70,6 +78,7 @@ export type BeamTerm =
   | BeamBinary
   | BeamMap
   | BeamPid
+  | BeamPort
   | BeamRef
   | BeamFun
   | BeamJsRef;
@@ -84,6 +93,10 @@ export function atom(name: string): BeamAtom {
     atomCache.set(name, a);
   }
   return a;
+}
+
+export function existingAtom(name: string): BeamAtom | undefined {
+  return atomCache.get(name);
 }
 
 export const ATOM_TRUE = /*#__PURE__*/ atom("true");
@@ -131,11 +144,31 @@ export function listToArray(term: BeamTerm): BeamTerm[] {
   return out;
 }
 
+export function bitSize(bin: BeamBinary): number {
+  return bin.bitLength ?? bin.bytes.length * 8;
+}
+
 export function binary(bytes: Uint8Array | number[]): BeamBinary {
   return {
     tag: "binary",
     bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   };
+}
+
+export function bitstring(bytes: Uint8Array | number[], bitLength: number): BeamBinary {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const totalBytes = Math.ceil(bitLength / 8);
+  const trimmed = arr.length === totalBytes ? arr : arr.slice(0, totalBytes);
+  // Mask off unused trailing bits in the last byte
+  const remBits = bitLength & 7;
+  if (remBits !== 0 && trimmed.length > 0) {
+    const mask = (0xff << (8 - remBits)) & 0xff;
+    trimmed[trimmed.length - 1] &= mask;
+  }
+  if (remBits === 0) {
+    return { tag: "binary", bytes: trimmed };
+  }
+  return { tag: "binary", bytes: trimmed, bitLength };
 }
 
 export function binaryFromString(str: string): BeamBinary {
@@ -146,26 +179,258 @@ export function binaryToString(bin: BeamBinary): string {
   return textDecoder.decode(bin.bytes);
 }
 
+export function port(id: number): BeamPort {
+  return Object.freeze({ tag: "port", id });
+}
+
 export interface BsMatchState {
   readonly bytes: Uint8Array;
+  readonly bitLength: number;
   bitPos: number;
 }
 
 export function bsStartMatch(term: BeamTerm): BsMatchState | null {
-  if (!isBinary(term)) return null;
-  return { bytes: term.bytes, bitPos: 0 };
+  if (!isBitstring(term)) return null;
+  return { bytes: term.bytes, bitLength: bitSize(term), bitPos: 0 };
 }
 
-export function bsReadInt(ctx: BsMatchState, bits: number): BeamInteger | null {
-  if (ctx.bitPos + bits > ctx.bytes.length * 8) return null;
+function getBit(bytes: Uint8Array, bitIndex: number): number {
+  return (bytes[bitIndex >> 3] >> (7 - (bitIndex & 7))) & 1;
+}
+
+export function bsReadInt(
+  ctx: BsMatchState,
+  bits: number,
+  signed = false,
+  little = false
+): BeamInteger | null {
+  if (bits < 0 || ctx.bitPos + bits > ctx.bitLength) return null;
+  if (bits === 0) return 0;
+
   let val = 0n;
+  if (little && bits >= 8 && (bits & 7) === 0) {
+    const numBytes = bits >> 3;
+    const raw = new Uint8Array(numBytes);
+    if ((ctx.bitPos & 7) === 0) {
+      const bytePos = ctx.bitPos >> 3;
+      raw.set(ctx.bytes.subarray(bytePos, bytePos + numBytes));
+    } else {
+      for (let b = 0; b < numBytes; b++) {
+        let byteVal = 0;
+        for (let k = 0; k < 8; k++) {
+          byteVal = (byteVal << 1) | getBit(ctx.bytes, ctx.bitPos + b * 8 + k);
+        }
+        raw[b] = byteVal;
+      }
+    }
+    for (let b = numBytes - 1; b >= 0; b--) {
+      val = (val << 8n) | BigInt(raw[b]);
+    }
+  } else if (little && bits > 8) {
+    // Unaligned little-endian: whole bytes reversed + trailing partial byte in MSB
+    const fullBytes = bits >> 3;
+    const remBits = bits & 7;
+    const parts: bigint[] = [];
+    for (let b = 0; b < fullBytes; b++) {
+      let byteVal = 0n;
+      for (let k = 0; k < 8; k++) {
+        byteVal = (byteVal << 1n) | BigInt(getBit(ctx.bytes, ctx.bitPos + b * 8 + k));
+      }
+      parts.push(byteVal);
+    }
+    let tailVal = 0n;
+    for (let k = 0; k < remBits; k++) {
+      tailVal = (tailVal << 1n) | BigInt(getBit(ctx.bytes, ctx.bitPos + fullBytes * 8 + k));
+    }
+    val = tailVal;
+    for (let b = fullBytes - 1; b >= 0; b--) {
+      val = (val << 8n) | parts[b];
+    }
+  } else {
+    for (let i = 0; i < bits; i++) {
+      val = (val << 1n) | BigInt(getBit(ctx.bytes, ctx.bitPos + i));
+    }
+  }
+
+  ctx.bitPos += bits;
+  if (signed && bits > 0) {
+    const signBit = 1n << BigInt(bits - 1);
+    if ((val & signBit) !== 0n) {
+      val -= 1n << BigInt(bits);
+    }
+  }
+  return normalizeInt(val);
+}
+
+function float16ToNumber(u16: number): number {
+  const sign = (u16 & 0x8000) !== 0 ? -1 : 1;
+  const exp = (u16 >> 10) & 0x1f;
+  const frac = u16 & 0x3ff;
+  if (exp === 0) return sign * Math.pow(2, -14) * (frac / 1024);
+  if (exp === 31) return frac === 0 ? sign * Infinity : NaN;
+  return sign * Math.pow(2, exp - 15) * (1 + frac / 1024);
+}
+
+export function numberToFloat16(val: number): number {
+  const buf = new ArrayBuffer(4);
+  const dv = new DataView(buf);
+  dv.setFloat32(0, val, false);
+  const bits = dv.getUint32(0, false);
+  const sign = (bits >> 16) & 0x8000;
+  let exp = ((bits >> 23) & 0xff) - 127 + 15;
+  let mant = bits & 0x7fffff;
+  if (exp <= 0) {
+    if (exp < -10) return sign;
+    mant = (mant | 0x800000) >> (1 - exp);
+    return sign | ((mant + 0x1000) >> 13);
+  }
+  if (exp >= 31) return sign | 0x7c00;
+  return sign | (exp << 10) | ((mant + 0x1000) >> 13);
+}
+
+export function bsReadFloat(
+  ctx: BsMatchState,
+  bits: number,
+  little = false
+): BeamFloat | null {
+  if ((bits !== 16 && bits !== 32 && bits !== 64) || ctx.bitPos + bits > ctx.bitLength) {
+    return null;
+  }
+  const numBytes = bits >> 3;
+  const buf = new Uint8Array(numBytes);
+  if ((ctx.bitPos & 7) === 0) {
+    const bytePos = ctx.bitPos >> 3;
+    buf.set(ctx.bytes.subarray(bytePos, bytePos + numBytes));
+  } else {
+    for (let b = 0; b < numBytes; b++) {
+      let byteVal = 0;
+      for (let k = 0; k < 8; k++) {
+        byteVal = (byteVal << 1) | getBit(ctx.bytes, ctx.bitPos + b * 8 + k);
+      }
+      buf[b] = byteVal;
+    }
+  }
+  const dv = new DataView(buf.buffer);
+  let num: number;
+  if (bits === 16) {
+    num = float16ToNumber(dv.getUint16(0, little));
+  } else if (bits === 32) {
+    num = dv.getFloat32(0, little);
+  } else {
+    num = dv.getFloat64(0, little);
+  }
+  if (!Number.isFinite(num)) return null;
+  ctx.bitPos += bits;
+  return float(num);
+}
+
+export function bsReadBinary(ctx: BsMatchState, bits: number): BeamBinary | null {
+  if (bits < 0 || ctx.bitPos + bits > ctx.bitLength) return null;
+  if (bits === 0) return binary(new Uint8Array(0));
+  if ((ctx.bitPos & 7) === 0 && (bits & 7) === 0) {
+    const start = ctx.bitPos >> 3;
+    const len = bits >> 3;
+    ctx.bitPos += bits;
+    return binary(ctx.bytes.slice(start, start + len));
+  }
+  const outBytes = new Uint8Array(Math.ceil(bits / 8));
   for (let i = 0; i < bits; i++) {
-    const bp = ctx.bitPos + i;
-    const bit = (ctx.bytes[bp >> 3] >> (7 - (bp & 7))) & 1;
-    val = (val << 1n) | BigInt(bit);
+    const bit = getBit(ctx.bytes, ctx.bitPos + i);
+    if (bit) {
+      outBytes[i >> 3] |= 1 << (7 - (i & 7));
+    }
   }
   ctx.bitPos += bits;
-  return normalizeInt(val);
+  return bitstring(outBytes, bits);
+}
+
+export function bsGetTail(ctx: BsMatchState): BeamBinary {
+  const remBits = ctx.bitLength - ctx.bitPos;
+  if (remBits <= 0) return binary(new Uint8Array(0));
+  if ((ctx.bitPos & 7) === 0 && (remBits & 7) === 0) {
+    return binary(ctx.bytes.slice(ctx.bitPos >> 3, ctx.bitLength >> 3));
+  }
+  const outBytes = new Uint8Array(Math.ceil(remBits / 8));
+  for (let i = 0; i < remBits; i++) {
+    const bit = getBit(ctx.bytes, ctx.bitPos + i);
+    if (bit) {
+      outBytes[i >> 3] |= 1 << (7 - (i & 7));
+    }
+  }
+  return bitstring(outBytes, remBits);
+}
+
+export function bsReadUtf8(ctx: BsMatchState): BeamInteger | null {
+  if (ctx.bitPos + 8 > ctx.bitLength) return null;
+  const saved = ctx.bitPos;
+  const b0 = Number(bsReadInt(ctx, 8, false, false)!);
+  if (b0 < 0x80) return b0;
+
+  let cp = 0;
+  let extra = 0;
+  let minCp = 0;
+  if ((b0 & 0xe0) === 0xc0) {
+    cp = b0 & 0x1f;
+    extra = 1;
+    minCp = 0x80;
+  } else if ((b0 & 0xf0) === 0xe0) {
+    cp = b0 & 0x0f;
+    extra = 2;
+    minCp = 0x800;
+  } else if ((b0 & 0xf8) === 0xf0) {
+    cp = b0 & 0x07;
+    extra = 3;
+    minCp = 0x10000;
+  } else {
+    ctx.bitPos = saved;
+    return null;
+  }
+
+  if (ctx.bitPos + extra * 8 > ctx.bitLength) {
+    ctx.bitPos = saved;
+    return null;
+  }
+  for (let i = 0; i < extra; i++) {
+    const bi = Number(bsReadInt(ctx, 8, false, false)!);
+    if ((bi & 0xc0) !== 0x80) {
+      ctx.bitPos = saved;
+      return null;
+    }
+    cp = (cp << 6) | (bi & 0x3f);
+  }
+  if (cp < minCp || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    ctx.bitPos = saved;
+    return null;
+  }
+  return cp;
+}
+
+export function bsReadUtf16(ctx: BsMatchState, little = false): BeamInteger | null {
+  if (ctx.bitPos + 16 > ctx.bitLength) return null;
+  const saved = ctx.bitPos;
+  const u1 = Number(bsReadInt(ctx, 16, false, little)!);
+  if (u1 < 0xd800 || u1 > 0xdfff) return u1;
+  if (u1 > 0xdbff || ctx.bitPos + 16 > ctx.bitLength) {
+    ctx.bitPos = saved;
+    return null;
+  }
+  const u2 = Number(bsReadInt(ctx, 16, false, little)!);
+  if (u2 < 0xdc00 || u2 > 0xdfff) {
+    ctx.bitPos = saved;
+    return null;
+  }
+  return 0x10000 + ((u1 - 0xd800) << 10) + (u2 - 0xdc00);
+}
+
+export function bsReadUtf32(ctx: BsMatchState, little = false): BeamInteger | null {
+  if (ctx.bitPos + 32 > ctx.bitLength) return null;
+  const saved = ctx.bitPos;
+  const cp = Number(bsReadInt(ctx, 32, false, little)!);
+  if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    ctx.bitPos = saved;
+    return null;
+  }
+  return cp;
 }
 
 export function bsMatchEq(ctx: BsMatchState, bits: number, expected: BeamInteger): boolean {
@@ -180,14 +445,52 @@ export function bsMatchEq(ctx: BsMatchState, bits: number, expected: BeamInteger
 
 export function bsMatchString(ctx: BsMatchState, expected: string): boolean {
   const expectedBytes = textEncoder.encode(expected);
-  const bytePos = ctx.bitPos >> 3;
-  if ((ctx.bitPos & 7) !== 0 || bytePos + expectedBytes.length > ctx.bytes.length) {
-    return false;
+  const bits = expectedBytes.length * 8;
+  if (ctx.bitPos + bits > ctx.bitLength) return false;
+  if ((ctx.bitPos & 7) === 0) {
+    const bytePos = ctx.bitPos >> 3;
+    for (let i = 0; i < expectedBytes.length; i++) {
+      if (ctx.bytes[bytePos + i] !== expectedBytes[i]) return false;
+    }
+    ctx.bitPos += bits;
+    return true;
   }
   for (let i = 0; i < expectedBytes.length; i++) {
-    if (ctx.bytes[bytePos + i] !== expectedBytes[i]) return false;
+    let byteVal = 0;
+    for (let k = 0; k < 8; k++) {
+      byteVal = (byteVal << 1) | getBit(ctx.bytes, ctx.bitPos + i * 8 + k);
+    }
+    if (byteVal !== expectedBytes[i]) return false;
   }
-  ctx.bitPos += expectedBytes.length * 8;
+  ctx.bitPos += bits;
+  return true;
+}
+
+export function bsMatchBytes(ctx: BsMatchState, expectedBytes: number[] | Uint8Array): boolean {
+  const bits = expectedBytes.length * 8;
+  if (ctx.bitPos + bits > ctx.bitLength) return false;
+  if ((ctx.bitPos & 7) === 0) {
+    const bytePos = ctx.bitPos >> 3;
+    for (let i = 0; i < expectedBytes.length; i++) {
+      if (ctx.bytes[bytePos + i] !== expectedBytes[i]) return false;
+    }
+    ctx.bitPos += bits;
+    return true;
+  }
+  for (let i = 0; i < expectedBytes.length; i++) {
+    let byteVal = 0;
+    for (let k = 0; k < 8; k++) {
+      byteVal = (byteVal << 1) | getBit(ctx.bytes, ctx.bitPos + i * 8 + k);
+    }
+    if (byteVal !== expectedBytes[i]) return false;
+  }
+  ctx.bitPos += bits;
+  return true;
+}
+
+export function bsSkipBits(ctx: BsMatchState, bits: number): boolean {
+  if (bits < 0 || ctx.bitPos + bits > ctx.bitLength) return false;
+  ctx.bitPos += bits;
   return true;
 }
 
@@ -249,9 +552,10 @@ export function makeFun(
   module: string,
   name: string,
   arity: number,
-  env: readonly BeamTerm[] = []
+  env: readonly BeamTerm[] = [],
+  external = false
 ): BeamFun {
-  return { tag: "fun", module, name, arity, env };
+  return { tag: "fun", module, name, arity, env, external };
 }
 
 export function jsRef(value: unknown): BeamJsRef {
@@ -295,8 +599,12 @@ export function isList(t: BeamTerm): t is BeamNil | BeamCons {
   return isNil(t) || isCons(t);
 }
 
-export function isBinary(t: BeamTerm): t is BeamBinary {
+export function isBitstring(t: BeamTerm): t is BeamBinary {
   return typeof t === "object" && t !== null && t.tag === "binary";
+}
+
+export function isBinary(t: BeamTerm): t is BeamBinary {
+  return isBitstring(t) && (bitSize(t) & 7) === 0;
 }
 
 export function isMap(t: BeamTerm): t is BeamMap {
@@ -305,6 +613,10 @@ export function isMap(t: BeamTerm): t is BeamMap {
 
 export function isPid(t: BeamTerm): t is BeamPid {
   return typeof t === "object" && t !== null && t.tag === "pid";
+}
+
+export function isPort(t: BeamTerm): t is BeamPort {
+  return typeof t === "object" && t !== null && t.tag === "port";
 }
 
 export function isRef(t: BeamTerm): t is BeamRef {
@@ -336,15 +648,45 @@ export function normalizeInt(n: bigint): BeamInteger {
   return n;
 }
 
-// Exact equality (=:=)
+function compareBigIntAndFloat(bi: bigint, fl: number): number {
+  if (!Number.isFinite(fl)) return fl > 0 ? -1 : 1;
+  if (Number.isInteger(fl)) {
+    const fb = BigInt(fl);
+    return bi < fb ? -1 : bi > fb ? 1 : 0;
+  }
+  const floorBi = BigInt(Math.floor(fl));
+  return bi <= floorBi ? -1 : 1;
+}
+
+export function compareNumbers(
+  a: BeamInteger | BeamFloat,
+  b: BeamInteger | BeamFloat
+): number {
+  if (isInteger(a) && isInteger(b)) {
+    const ba = toBigInt(a);
+    const bb = toBigInt(b);
+    return ba < bb ? -1 : ba > bb ? 1 : 0;
+  }
+  if (isInteger(a) && isFloat(b)) {
+    return compareBigIntAndFloat(toBigInt(a), b.value);
+  }
+  if (isFloat(a) && isInteger(b)) {
+    return -compareBigIntAndFloat(toBigInt(b), a.value);
+  }
+  const na = (a as BeamFloat).value;
+  const nb = (b as BeamFloat).value;
+  return na < nb ? -1 : na > nb ? 1 : 0;
+}
+
+// Exact equality (=:=) — OTP 29 semantics (0.0 =:= -0.0 is false)
 export function eqExact(a: BeamTerm, b: BeamTerm): boolean {
-  if (a === b) return true;
   if (isInteger(a) && isInteger(b)) {
     return toBigInt(a) === toBigInt(b);
   }
   if (isFloat(a) && isFloat(b)) {
-    return a.value === b.value;
+    return Object.is(a.value, b.value);
   }
+  if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
     return false;
   }
@@ -356,15 +698,25 @@ export function eqExact(a: BeamTerm, b: BeamTerm): boolean {
       return true;
     case "pid":
       return a.id === (b as BeamPid).id;
+    case "port":
+      return a.id === (b as BeamPort).id;
     case "ref":
       return a.id === (b as BeamRef).id;
     case "js_ref":
       return a.value === (b as BeamJsRef).value;
     case "binary": {
       const bb = b as BeamBinary;
-      if (a.bytes.length !== bb.bytes.length) return false;
-      for (let i = 0; i < a.bytes.length; i++) {
+      const aBits = bitSize(a);
+      const bBits = bitSize(bb);
+      if (aBits !== bBits) return false;
+      const fullBytes = aBits >> 3;
+      for (let i = 0; i < fullBytes; i++) {
         if (a.bytes[i] !== bb.bytes[i]) return false;
+      }
+      const rem = aBits & 7;
+      if (rem !== 0) {
+        const mask = (0xff << (8 - rem)) & 0xff;
+        if ((a.bytes[fullBytes] & mask) !== (bb.bytes[fullBytes] & mask)) return false;
       }
       return true;
     }
@@ -412,8 +764,7 @@ export function eqExact(a: BeamTerm, b: BeamTerm): boolean {
 // Arithmetic equality (==)
 export function eq(a: BeamTerm, b: BeamTerm): boolean {
   if (isNumber(a) && isNumber(b)) {
-    if (isInteger(a) && isInteger(b)) return toBigInt(a) === toBigInt(b);
-    return toNumber(a) === toNumber(b);
+    return compareNumbers(a, b) === 0;
   }
   if (isTuple(a) && isTuple(b)) {
     if (a.elements.length !== b.elements.length) return false;
@@ -427,6 +778,7 @@ export function eq(a: BeamTerm, b: BeamTerm): boolean {
   }
   if (isMap(a) && isMap(b)) {
     if (a.entries.length !== b.entries.length) return false;
+    // Map keys in BEAM use exact matching (=:=), values use ==
     for (const [k, v] of a.entries) {
       const bv = mapGet(b, k);
       if (bv === undefined || !eq(v, bv)) return false;
@@ -437,7 +789,7 @@ export function eq(a: BeamTerm, b: BeamTerm): boolean {
 }
 
 // Erlang term ordering:
-// number < atom < ref < fun < pid < tuple < map < nil < list < binary < js_ref
+// number < atom < ref < fun < port < pid < tuple < map < nil < list < bitstring < js_ref
 function typeRank(t: BeamTerm): number {
   if (isNumber(t)) return 0;
   switch (t.tag) {
@@ -447,22 +799,24 @@ function typeRank(t: BeamTerm): number {
       return 2;
     case "fun":
       return 3;
-    case "pid":
+    case "port":
       return 4;
-    case "tuple":
+    case "pid":
       return 5;
-    case "map":
+    case "tuple":
       return 6;
-    case "nil":
+    case "map":
       return 7;
-    case "cons":
+    case "nil":
       return 8;
-    case "binary":
+    case "cons":
       return 9;
-    case "js_ref":
+    case "binary":
       return 10;
-    default:
+    case "js_ref":
       return 11;
+    default:
+      return 12;
   }
 }
 
@@ -472,14 +826,7 @@ export function compareTerm(a: BeamTerm, b: BeamTerm): number {
   if (ra !== rb) return ra < rb ? -1 : 1;
 
   if (isNumber(a) && isNumber(b)) {
-    if (isInteger(a) && isInteger(b)) {
-      const ba = toBigInt(a);
-      const bb = toBigInt(b);
-      return ba < bb ? -1 : ba > bb ? 1 : 0;
-    }
-    const na = toNumber(a);
-    const nb = toNumber(b);
-    return na < nb ? -1 : na > nb ? 1 : 0;
+    return compareNumbers(a, b);
   }
 
   const oa = a as Exclude<BeamTerm, BeamInteger>;
@@ -493,8 +840,22 @@ export function compareTerm(a: BeamTerm, b: BeamTerm): number {
           : 0;
     case "ref":
       return oa.id - (ob as BeamRef).id;
+    case "port":
+      return oa.id - (ob as BeamPort).id;
     case "pid":
       return oa.id - (ob as BeamPid).id;
+    case "fun": {
+      const bf = ob as BeamFun;
+      if (oa.module !== bf.module) return oa.module < bf.module ? -1 : 1;
+      if (oa.name !== bf.name) return oa.name < bf.name ? -1 : 1;
+      if (oa.arity !== bf.arity) return oa.arity - bf.arity;
+      if (oa.env.length !== bf.env.length) return oa.env.length - bf.env.length;
+      for (let i = 0; i < oa.env.length; i++) {
+        const c = compareTerm(oa.env[i], bf.env[i]);
+        if (c !== 0) return c;
+      }
+      return 0;
+    }
     case "nil":
       return 0;
     case "tuple": {
@@ -516,18 +877,36 @@ export function compareTerm(a: BeamTerm, b: BeamTerm): number {
     }
     case "binary": {
       const bb = ob as BeamBinary;
-      const len = Math.min(oa.bytes.length, bb.bytes.length);
-      for (let i = 0; i < len; i++) {
+      const aBits = bitSize(oa);
+      const bBits = bitSize(bb);
+      const minBits = Math.min(aBits, bBits);
+      const minFullBytes = minBits >> 3;
+      for (let i = 0; i < minFullBytes; i++) {
         if (oa.bytes[i] !== bb.bytes[i]) {
           return oa.bytes[i] - bb.bytes[i];
         }
       }
-      return oa.bytes.length - bb.bytes.length;
+      for (let bit = minFullBytes * 8; bit < minBits; bit++) {
+        const ba = getBit(oa.bytes, bit);
+        const bv = getBit(bb.bytes, bit);
+        if (ba !== bv) return ba - bv;
+      }
+      return aBits - bBits;
     }
     case "map": {
       const bm = ob as BeamMap;
       if (oa.entries.length !== bm.entries.length) {
         return oa.entries.length - bm.entries.length;
+      }
+      const sa = oa.entries.toSorted(([ka], [kb]) => compareTerm(ka, kb));
+      const sb = bm.entries.toSorted(([ka], [kb]) => compareTerm(ka, kb));
+      for (let i = 0; i < sa.length; i++) {
+        const ck = compareTerm(sa[i][0], sb[i][0]);
+        if (ck !== 0) return ck;
+      }
+      for (let i = 0; i < sa.length; i++) {
+        const cv = compareTerm(sa[i][1], sb[i][1]);
+        if (cv !== 0) return cv;
       }
       return 0;
     }
@@ -540,7 +919,7 @@ export function formatTerm(t: BeamTerm): string {
   if (typeof t === "number" || typeof t === "bigint") return String(t);
   switch (t.tag) {
     case "float":
-      return String(t.value);
+      return Object.is(t.value, -0) ? "-0.0" : Number.isInteger(t.value) ? `${t.value}.0` : String(t.value);
     case "atom":
       if (t.name === "true" || t.name === "false" || t.name === "nil") {
         return t.name;
@@ -568,8 +947,10 @@ export function formatTerm(t: BeamTerm): string {
       return `%{${t.entries.map(([k, v]) => `${formatTerm(k)} => ${formatTerm(v)}`).join(", ")}}`;
     case "pid":
       return `#PID<0.${t.id}.0>`;
+    case "port":
+      return `#Port<0.${t.id}>`;
     case "ref":
-      return `#Reference<0.${t.id}>`;
+      return `#Reference<0.0.0.${t.id}>`;
     case "fun":
       return `#Function<${t.module}.${t.name}/${t.arity}>`;
     case "js_ref":
