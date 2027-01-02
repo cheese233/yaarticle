@@ -7,14 +7,11 @@ import {
   toNumber
 } from "../terms.js";
 import { BeamError, BeamFn } from "../vm.js";
-import { flattenIolistBytes } from "./binary.js";
+import { iolistToUint8Array } from "./binary.js";
 import { encodeEtf } from "./etf.js";
 
 function iolistBytes(term: BeamTerm): Uint8Array {
-  if (isBinary(term)) return term.bytes;
-  const out: number[] = [];
-  flattenIolistBytes(term, out);
-  return new Uint8Array(out);
+  return iolistToUint8Array(term);
 }
 
 // ---- CRC32 (IEEE 802.3) ----

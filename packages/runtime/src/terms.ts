@@ -597,58 +597,202 @@ export function bsSkipBits(ctx: BsMatchState, bits: number): boolean {
   return true;
 }
 
+// Adaptive O(1) V8 Map index for BeamMap with >= 8 entries.
+// Stored via WeakMap with a lazy `.find(key)` handle attached by beamMap/mapPut/mapRemove,
+// so programs that never construct maps tree-shake 100% of the hashing/indexing code.
+const MAP_INDEX_THRESHOLD = 8;
+
+interface BeamMapIndex {
+  find(key: BeamTerm): number;
+}
+
+interface BuiltMapIndex {
+  readonly prim: Map<string, number>;
+  readonly compound: Map<number, number[]> | null;
+}
+
+const mapIndexCache = /*#__PURE__*/ new WeakMap<BeamMap, BeamMapIndex>();
+
+function primKey(k: BeamTerm): string | null {
+  if (typeof k === "number") return k === 0 ? "i0" : `i${k}`;
+  if (typeof k === "bigint") return `i${k}`;
+  switch (k.tag) {
+    case "atom": return `a${k.name}`;
+    case "float": return Object.is(k.value, -0) ? "f-0" : `f${k.value}`;
+    case "binary":
+      if ((k.bitLength & 7) === 0 && k.bytes.length <= 256) {
+        let s = "b";
+        for (let i = 0; i < k.bytes.length; i++) s += String.fromCharCode(k.bytes[i]);
+        return s;
+      }
+      return null;
+    case "nil": return "n";
+    case "pid": return `p${k.id}`;
+    case "port": return `o${k.id}`;
+    case "ref": return `r${k.id}`;
+    default: return null;
+  }
+}
+
+function hashKey(t: BeamTerm, d = 0): number {
+  let h = 0x811c9dc5;
+  const mix = (v: number) => { h = Math.imul(h ^ v, 0x01000193) >>> 0; };
+  if (d > 6) return h;
+  const pk = primKey(t);
+  if (pk !== null) {
+    for (let i = 0; i < pk.length; i++) mix(pk.charCodeAt(i));
+    return h;
+  }
+  const o = t as Exclude<BeamTerm, BeamInteger>;
+  if (o.tag === "tuple") {
+    mix(9);
+    mix(o.elements.length);
+    for (let i = 0; i < o.elements.length; i++) mix(hashKey(o.elements[i], d + 1));
+  } else if (o.tag === "cons") {
+    mix(10);
+    let c: BeamTerm = o;
+    for (let n = 0; isCons(c) && n < 16; n++, c = c.tail) mix(hashKey(c.head, d + 1));
+    mix(hashKey(c, d + 1));
+  } else if (o.tag === "binary") {
+    mix(8);
+    mix(o.bitLength);
+    for (let i = 0, lim = Math.min(o.bytes.length, 32); i < lim; i++) mix(o.bytes[i]);
+  } else if (o.tag === "map") {
+    mix(11);
+    mix(o.entries.length);
+    let x = 0;
+    for (const [k, v] of o.entries) x ^= hashKey(k, d + 1) ^ hashKey(v, d + 1);
+    mix(x >>> 0);
+  }
+  return h;
+}
+
+function buildMapIndex(entries: readonly (readonly [BeamTerm, BeamTerm])[]): BuiltMapIndex {
+  const prim = new Map<string, number>();
+  let compound: Map<number, number[]> | null = null;
+  for (let i = 0; i < entries.length; i++) {
+    const k = entries[i][0];
+    const pk = primKey(k);
+    if (pk !== null) {
+      prim.set(pk, i);
+    } else {
+      const h = hashKey(k);
+      const b = (compound ??= new Map()).get(h);
+      if (b) b.push(i);
+      else compound.set(h, [i]);
+    }
+  }
+  return { prim, compound };
+}
+
+function lookupBuiltIndex(
+  idx: BuiltMapIndex,
+  entries: readonly (readonly [BeamTerm, BeamTerm])[],
+  key: BeamTerm
+): number {
+  const pk = primKey(key);
+  if (pk !== null) return idx.prim.get(pk) ?? -1;
+  const b = idx.compound?.get(hashKey(key));
+  if (!b) return -1;
+  for (let i = 0; i < b.length; i++) {
+    if (eqExact(entries[b[i]][0], key)) return b[i];
+  }
+  return -1;
+}
+
+function attachLazyIndex(m: BeamMap, prebuilt?: BuiltMapIndex): void {
+  if (m.entries.length < MAP_INDEX_THRESHOLD) return;
+  let built: BuiltMapIndex | null = prebuilt ?? null;
+  mapIndexCache.set(m, {
+    find(key: BeamTerm): number {
+      if (!built) built = buildMapIndex(m.entries);
+      return lookupBuiltIndex(built, m.entries, key);
+    }
+  });
+}
+
+function findEntryIndex(m: BeamMap, key: BeamTerm): number {
+  const idx = mapIndexCache.get(m);
+  if (idx) return idx.find(key);
+  const entries = m.entries;
+  for (let i = 0; i < entries.length; i++) {
+    if (eqExact(entries[i][0], key)) return i;
+  }
+  return -1;
+}
+
 export function beamMap(
   entries: readonly (readonly [BeamTerm, BeamTerm])[] = []
 ): BeamMap {
   // Deduplicate keys keeping last value (Erlang map literal semantics)
   const out: [BeamTerm, BeamTerm][] = [];
+  if (entries.length < MAP_INDEX_THRESHOLD) {
+    for (const [k, v] of entries) {
+      const i = out.findIndex(([ek]) => eqExact(ek, k));
+      if (i >= 0) out[i] = [k, v];
+      else out.push([k, v]);
+    }
+    return { tag: "map", entries: out };
+  }
+  const prim = new Map<string, number>();
+  let compound: Map<number, number[]> | null = null;
   for (const [k, v] of entries) {
-    const idx = out.findIndex(([ek]) => eqExact(ek, k));
-    if (idx >= 0) {
-      out[idx] = [k, v];
+    const pk = primKey(k);
+    if (pk !== null) {
+      const existing = prim.get(pk);
+      if (existing !== undefined) out[existing] = [k, v];
+      else {
+        prim.set(pk, out.length);
+        out.push([k, v]);
+      }
     } else {
-      out.push([k, v]);
+      const h = hashKey(k);
+      const b = (compound ??= new Map()).get(h);
+      const existing = b?.find((idx: number) => eqExact(out[idx][0], k));
+      if (existing !== undefined) {
+        out[existing] = [k, v];
+      } else {
+        if (b) b.push(out.length);
+        else compound.set(h, [out.length]);
+        out.push([k, v]);
+      }
     }
   }
-  return { tag: "map", entries: out };
+  const m: BeamMap = { tag: "map", entries: out };
+  attachLazyIndex(m, { prim, compound });
+  return m;
 }
 
 export function mapGet(m: BeamMap, key: BeamTerm): BeamTerm | undefined {
-  for (const [k, v] of m.entries) {
-    if (eqExact(k, key)) return v;
-  }
-  return undefined;
+  const i = findEntryIndex(m, key);
+  return i >= 0 ? m.entries[i][1] : undefined;
 }
 
 export function mapHasKey(m: BeamMap, key: BeamTerm): boolean {
-  for (const [k] of m.entries) {
-    if (eqExact(k, key)) return true;
-  }
-  return false;
+  return findEntryIndex(m, key) >= 0;
 }
 
 export function mapPut(m: BeamMap, key: BeamTerm, val: BeamTerm): BeamMap {
-  const next: [BeamTerm, BeamTerm][] = [];
-  let found = false;
-  for (const [k, v] of m.entries) {
-    if (eqExact(k, key)) {
-      next.push([key, val]);
-      found = true;
-    } else {
-      next.push([k, v]);
-    }
-  }
-  if (!found) {
+  const i = findEntryIndex(m, key);
+  const next = m.entries.slice() as [BeamTerm, BeamTerm][];
+  if (i >= 0) {
+    next[i] = [key, val];
+  } else {
     next.push([key, val]);
   }
-  return { tag: "map", entries: next };
+  const out: BeamMap = { tag: "map", entries: next };
+  attachLazyIndex(out);
+  return out;
 }
 
 export function mapRemove(m: BeamMap, key: BeamTerm): BeamMap {
-  return {
-    tag: "map",
-    entries: m.entries.filter(([k]) => !eqExact(k, key))
-  };
+  const i = findEntryIndex(m, key);
+  if (i < 0) return m;
+  const next = m.entries.slice() as [BeamTerm, BeamTerm][];
+  next.splice(i, 1);
+  const out: BeamMap = { tag: "map", entries: next };
+  attachLazyIndex(out);
+  return out;
 }
 
 export function makeFun(

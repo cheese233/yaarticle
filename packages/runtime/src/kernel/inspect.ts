@@ -94,18 +94,30 @@ function escapeElixirString(s: string, quoteChar: string): string {
   return out + quoteChar;
 }
 
+const fatalUtf8Decoder = /*#__PURE__*/ new TextDecoder("utf-8", { fatal: true });
+
 function isPrintableUtf8(bytes: Uint8Array): boolean {
-  const dec = new TextDecoder("utf-8", { fatal: true });
+  let hasNonAscii = false;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b >= 0x80) {
+      hasNonAscii = true;
+      break;
+    }
+    if ((b < 0x20 && b !== 9 && b !== 10 && b !== 13) || b === 0x7f) {
+      return false;
+    }
+  }
+  if (!hasNonAscii) return true;
   let s: string;
   try {
-    s = dec.decode(bytes);
+    s = fatalUtf8Decoder.decode(bytes);
   } catch {
     return false;
   }
   for (const ch of s) {
     const cp = ch.codePointAt(0)!;
-    if (cp < 0x20 && cp !== 9 && cp !== 10 && cp !== 13) return false;
-    if (cp === 0x7f) return false;
+    if ((cp < 0x20 && cp !== 9 && cp !== 10 && cp !== 13) || cp === 0x7f) return false;
   }
   return true;
 }

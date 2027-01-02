@@ -76,43 +76,120 @@ defmodule BeamJS.AOT do
                      "tuple"
                    ])
 
-  @bif_modules MapSet.new([
-                 :erlang,
-                 :maps,
-                 :lists,
-                 :binary,
-                 :string,
-                 :math,
-                 :unicode,
-                 :os,
-                 :beam_js_ffi,
-                 :beam_js_kernel_access,
-                 :beam_js_kernel_inspect,
-                 :beam_js_kernel_regex,
-                 :beam_js_kernel_struct,
-                 :beam_js_kernel_slice,
-                 :beam_js_kernel_convert,
-                 :beam_js_kernel_timeout,
-                 :beam_js_kernel_exception,
-                 :beam_js_kernel_membership,
-                 :elixir_erl_pass,
-                 Exception,
-                 ArgumentError,
-                 RuntimeError,
-                 KeyError,
-                 Access,
-                 String.Chars,
-                 List.Chars,
-                 List,
-                 Enum,
-                 Collectable
-               ])
+  @core_bif_modules MapSet.new([
+                      :erlang,
+                      :beam_js_ffi,
+                      :beam_js_kernel_access,
+                      :beam_js_kernel_core,
+                      :beam_js_kernel_inspect,
+                      :beam_js_kernel_regex,
+                      :beam_js_kernel_struct,
+                      :beam_js_kernel_slice,
+                      :beam_js_kernel_convert,
+                      :beam_js_kernel_timeout,
+                      :beam_js_kernel_exception,
+                      :beam_js_kernel_membership,
+                      :elixir_erl_pass,
+                      Exception,
+                      ArgumentError,
+                      RuntimeError,
+                      KeyError,
+                      Access,
+                      String.Chars,
+                      List.Chars,
+                      Collectable
+                    ])
+
+  # Exact registry of implemented stdlib {mod, fun, arity} JS NIFs.
+  # Hybrid dispatch: calls matching this set (or @core_bif_modules) emit direct
+  # static JS NIF imports even when `{mod, beam}` is also passed; any unimplemented
+  # internal function on `mod` falls back seamlessly to compiling the `.beam` code.
+  @stdlib_nif_exports MapSet.new([
+                        # :maps
+                        {:maps, :new, 0},
+                        {:maps, :size, 1},
+                        {:maps, :get, 2},
+                        {:maps, :get, 3},
+                        {:maps, :find, 2},
+                        {:maps, :is_key, 2},
+                        {:maps, :put, 3},
+                        {:maps, :update, 3},
+                        {:maps, :remove, 2},
+                        {:maps, :take, 2},
+                        {:maps, :keys, 1},
+                        {:maps, :values, 1},
+                        {:maps, :to_list, 1},
+                        {:maps, :from_list, 1},
+                        {:maps, :merge, 2},
+                        # :lists
+                        {:lists, :reverse, 1},
+                        {:lists, :reverse, 2},
+                        {:lists, :append, 1},
+                        {:lists, :append, 2},
+                        {:lists, :last, 1},
+                        {:lists, :member, 2},
+                        {:lists, :keyfind, 3},
+                        {:lists, :keymember, 3},
+                        {:lists, :keysearch, 3},
+                        {:lists, :sort, 1},
+                        {:lists, :flatten, 1},
+                        {:lists, :map, 2},
+                        {:lists, :filter, 2},
+                        {:lists, :foldl, 3},
+                        {:lists, :foldr, 3},
+                        # :binary
+                        {:binary, :part, 3},
+                        {:binary, :compile_pattern, 1},
+                        {:binary, :at, 2},
+                        {:binary, :copy, 1},
+                        {:binary, :copy, 2},
+                        {:binary, :split, 2},
+                        {:binary, :split, 3},
+                        {:binary, :replace, 3},
+                        {:binary, :replace, 4},
+                        {:binary, :match, 2},
+                        {:binary, :matches, 2},
+                        # :string
+                        {:string, :trim, 1},
+                        {:string, :lowercase, 1},
+                        {:string, :find, 2},
+                        # :math
+                        {:math, :pow, 2},
+                        # :unicode
+                        {:unicode, :characters_to_binary, 1},
+                        {:unicode, :characters_to_list, 1},
+                        # :os
+                        {:os, :type, 0},
+                        # Enum
+                        {Enum, :reduce, 3},
+                        {Enum, :map, 2},
+                        {Enum, :each, 2},
+                        {Enum, :to_list, 1},
+                        {Enum, :reverse, 1},
+                        {Enum, :reverse, 2},
+                        {Enum, :take, 2},
+                        {Enum, :at, 2},
+                        {Enum, :at, 3},
+                        {Enum, :random, 1},
+                        {Enum, :slice, 2},
+                        {Enum, :reject, 2},
+                        {Enum, :with_index, 2},
+                        {Enum, :join, 2},
+                        {Enum, :into, 2},
+                        {Enum, :into, 3},
+                        # List
+                        {List, :delete, 2},
+                        {List, :flatten, 1},
+                        {List, :to_string, 1},
+                        {List, :wrap, 1}
+                      ])
 
   @bif_name_map %{
     "+" => "add",
     "-" => "sub",
     "*" => "mul",
     "/" => "divf",
+    "**" => "pow",
     "==" => "eq",
     "/=" => "ne",
     "=:=" => "eqx",
@@ -123,7 +200,13 @@ defmodule BeamJS.AOT do
     ">=" => "ge",
     "++" => "append",
     "--" => "subtract",
-    "!" => "bang"
+    "!" => "bang",
+    "&&&" => "band_op",
+    "|||" => "bor_op",
+    "^^^" => "bxor_op",
+    "~~~" => "bnot_op",
+    "<<<" => "bsl_op",
+    ">>>" => "bsr_op"
   }
 
   @inline_float_bifs [:fadd, :fsub, :fmul, :fdiv, :fnegate]
@@ -362,7 +445,7 @@ defmodule BeamJS.AOT do
           E.fn_decl(
             "registerAll",
             [E.id("vm")],
-            bif_reg_stmts ++ mod_reg_stmts ++ [E.return_stmt(E.id("vm"))],
+            mod_reg_stmts ++ bif_reg_stmts ++ [E.return_stmt(E.id("vm"))],
             false
           )
         )
@@ -617,12 +700,16 @@ defmodule BeamJS.AOT do
 
   defp scan_literal_deps(_, _fn_index, mfas, bifs), do: {mfas, bifs}
 
+  defp nif_implemented?({mod, _fun, _arity} = mfa) do
+    MapSet.member?(@core_bif_modules, mod) or MapSet.member?(@stdlib_nif_exports, mfa)
+  end
+
   defp add_ext_dep({Kernel, fun, arity}, mfas, bifs) do
     {[{BeamJS.Kernel, fun, arity} | mfas], bifs}
   end
 
-  defp add_ext_dep({mod, _fun, _arity} = mfa, mfas, bifs) do
-    if MapSet.member?(@bif_modules, mod) do
+  defp add_ext_dep(mfa, mfas, bifs) do
+    if nif_implemented?(mfa) do
       {mfas, [mfa | bifs]}
     else
       {[mfa | mfas], bifs}
@@ -632,7 +719,19 @@ defmodule BeamJS.AOT do
   defp bif_export_name(mod, fun, arity) do
     mod_str = mod |> Atom.to_string() |> String.replace(".", "_")
     fun_str = Atom.to_string(fun)
-    encoded = Map.get(@bif_name_map, fun_str, fun_str)
+
+    encoded =
+      case Map.get(@bif_name_map, fun_str) do
+        nil ->
+          fun_str
+          |> String.replace("?", "_q")
+          |> String.replace("!", "_bang")
+          |> String.replace(~r/[^a-zA-Z0-9_]/, "_")
+
+        mapped ->
+          mapped
+      end
+
     "bif_#{mod_str}_#{encoded}_#{arity}"
   end
 
@@ -918,7 +1017,7 @@ defmodule BeamJS.AOT do
       always_async_mfa?(target) ->
         %{st | seeds: MapSet.put(st.seeds, caller)}
 
-      MapSet.member?(@bif_modules, resolved) ->
+      nif_implemented?(target) ->
         classify_bif_for_graph(target, caller, st)
 
       Map.has_key?(fn_name_map, target) ->
@@ -969,14 +1068,14 @@ defmodule BeamJS.AOT do
       {:call_last, arity, {t_mod, t_fun, _}, _} ->
         {t_mod, t_fun, arity} == cur_mfa
 
-      {:call_ext, _, {:extfunc, mod, _, _}} ->
-        MapSet.member?(@bif_modules, resolve_ext_mod(mod))
+      {:call_ext, arity, {:extfunc, mod, fun, _}} ->
+        nif_implemented?({resolve_ext_mod(mod), fun, arity})
 
-      {:call_ext_only, _, {:extfunc, mod, _, _}} ->
-        MapSet.member?(@bif_modules, resolve_ext_mod(mod))
+      {:call_ext_only, arity, {:extfunc, mod, fun, _}} ->
+        nif_implemented?({resolve_ext_mod(mod), fun, arity})
 
-      {:call_ext_last, _, {:extfunc, mod, _, _}, _} ->
-        MapSet.member?(@bif_modules, resolve_ext_mod(mod))
+      {:call_ext_last, arity, {:extfunc, mod, fun, _}, _} ->
+        nif_implemented?({resolve_ext_mod(mod), fun, arity})
 
       {:call_fun, _} ->
         false
@@ -1020,12 +1119,12 @@ defmodule BeamJS.AOT do
 
       {:call_ext_only, arity, {:extfunc, mod, fun, _}} ->
         resolved = resolve_ext_mod(mod)
-        not MapSet.member?(@bif_modules, resolved) and
+        not nif_implemented?({resolved, fun, arity}) and
           not MapSet.member?(leaf_sync_set, {resolved, fun, arity})
 
       {:call_ext_last, arity, {:extfunc, mod, fun, _}, _} ->
         resolved = resolve_ext_mod(mod)
-        not MapSet.member?(@bif_modules, resolved) and
+        not nif_implemented?({resolved, fun, arity}) and
           not MapSet.member?(leaf_sync_set, {resolved, fun, arity})
 
       _ ->
@@ -1606,10 +1705,9 @@ defmodule BeamJS.AOT do
 
   defp emit_ext_call(mod, fun, arity, ctx) do
     resolved = resolve_ext_mod(mod)
+    mfa = {resolved, fun, arity}
 
-    if MapSet.member?(@bif_modules, resolved) do
-      mfa = {resolved, fun, arity}
-
+    if nif_implemented?(mfa) do
       cond do
         resolved == :erlang and MapSet.member?(@positional_erlang_bifs, {fun, arity}) ->
           regs = if arity > 0, do: Enum.map(0..(arity - 1)//1, &x_reg/1), else: []
@@ -1640,10 +1738,9 @@ defmodule BeamJS.AOT do
 
   defp emit_ext_tail_call(mod, fun, arity, ctx) do
     resolved = resolve_ext_mod(mod)
+    mfa = {resolved, fun, arity}
 
-    if MapSet.member?(@bif_modules, resolved) do
-      mfa = {resolved, fun, arity}
-
+    if nif_implemented?(mfa) do
       cond do
         resolved == :erlang and MapSet.member?(@positional_erlang_bifs, {fun, arity}) ->
           regs = if arity > 0, do: Enum.map(0..(arity - 1)//1, &x_reg/1), else: []

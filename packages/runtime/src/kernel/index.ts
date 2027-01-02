@@ -1,6 +1,7 @@
 import { BeamExtension, BeamVM } from "../vm.js";
 import { createKernelAccessExtension } from "./access.js";
 import { createKernelConvertExtension } from "./convert.js";
+import { createKernelCoreExtension } from "./core.js";
 import { createKernelEnumExtension } from "./enum.js";
 import { createKernelExceptionExtension } from "./exception.js";
 import { createKernelInspectExtension } from "./inspect.js";
@@ -11,6 +12,7 @@ import { createKernelStructExtension } from "./struct.js";
 import { createKernelTimeoutExtension } from "./timeout.js";
 
 export * from "./access.js";
+export * from "./core.js";
 export * from "./inspect.js";
 export * from "./regex.js";
 export * from "./struct.js";
@@ -29,6 +31,7 @@ export * from "./enum.js";
  */
 export function registerKernelPrimitives(vm: BeamVM): void {
   vm.extend(createKernelAccessExtension());
+  vm.extend(createKernelCoreExtension());
   vm.extend(createKernelInspectExtension());
   vm.extend(createKernelRegexExtension());
   vm.extend(createKernelStructExtension());

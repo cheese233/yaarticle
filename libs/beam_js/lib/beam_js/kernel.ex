@@ -4,6 +4,7 @@ defmodule BeamJS.Kernel do
   @compile {:no_warn_undefined,
             [
               :beam_js_kernel_access,
+              :beam_js_kernel_core,
               :beam_js_kernel_inspect,
               :beam_js_kernel_regex,
               :beam_js_kernel_struct,
@@ -143,6 +144,7 @@ defmodule BeamJS.Kernel do
         @compile {:no_warn_undefined,
                   [
                     :beam_js_kernel_access,
+                    :beam_js_kernel_core,
                     :beam_js_kernel_inspect,
                     :beam_js_kernel_regex,
                     :beam_js_kernel_struct,
@@ -406,29 +408,7 @@ defmodule BeamJS.Kernel do
   Kernel.def(min(a, b), do: :erlang.min(a, b))
   Kernel.def(max(a, b), do: :erlang.max(a, b))
 
-  Kernel.def base ** exponent
-             when :erlang.andalso(
-                    :erlang.is_integer(base),
-                    :erlang.andalso(:erlang.is_integer(exponent), :erlang.>=(exponent, 0))
-                  ) do
-    int_pow(base, exponent, 1)
-  end
-
-  Kernel.def base ** exponent
-             when :erlang.andalso(:erlang.is_number(base), :erlang.is_number(exponent)) do
-    :math.pow(base, exponent)
-  end
-
-  Kernel.def(_base ** _exponent, do: :erlang.error(:badarith))
-
-  Kernel.defp(int_pow(_base, 0, acc), do: acc)
-
-  Kernel.defp int_pow(base, exp, acc) do
-    case :erlang.rem(exp, 2) do
-      1 -> int_pow(:erlang.*(base, base), :erlang.div(exp, 2), :erlang.*(acc, base))
-      0 -> int_pow(:erlang.*(base, base), :erlang.div(exp, 2), acc)
-    end
-  end
+  Kernel.def(base ** exponent, do: :beam_js_kernel_core.pow(base, exponent))
 
   # ---- Comparison & Boolean (9) ----
   Kernel.def(a == b, do: :erlang.==(a, b))
@@ -531,21 +511,10 @@ defmodule BeamJS.Kernel do
     do: :erlang.function_exported(mod, fun, arity)
   )
 
-  Kernel.def macro_exported?(mod, macro_name, arity) do
-    target_mod =
-      case :erlang."=:="(mod, Kernel) do
-        true -> BeamJS.Kernel
-        false -> mod
-      end
-
-    macro_fun =
-      :erlang.binary_to_atom(
-        <<"MACRO-", :erlang.atom_to_binary(macro_name, :utf8)::binary>>,
-        :utf8
-      )
-
-    :erlang.function_exported(target_mod, macro_fun, :erlang.+(arity, 1))
-  end
+  Kernel.def(
+    macro_exported?(mod, macro_name, arity),
+    do: :beam_js_kernel_core.macro_exported(mod, macro_name, arity)
+  )
 
   Kernel.def(inspect(term), do: :beam_js_kernel_inspect.inspect(term))
   Kernel.def(inspect(term, opts), do: :beam_js_kernel_inspect.inspect(term, opts))
@@ -553,10 +522,7 @@ defmodule BeamJS.Kernel do
 
   # ---- Internal runtime helper for destructure/2 ----
 
-  Kernel.def __destructure__(_list, 0), do: []
-  Kernel.def __destructure__(nil, count), do: __destructure__([], count)
-  Kernel.def __destructure__([], count), do: [nil | __destructure__([], :erlang.-(count, 1))]
-  Kernel.def __destructure__([h | t], count), do: [h | __destructure__(t, :erlang.-(count, 1))]
+  Kernel.def(__destructure__(list, count), do: :beam_js_kernel_core.destructure(list, count))
 
   # ============================================================================
   # 8. Backward-compatible BeamJS.Kernel convenience helpers

@@ -27,29 +27,99 @@ import {
 } from "../terms.js";
 import { BeamError, BeamFn } from "../vm.js";
 
-export function flattenIolistBytes(term: BeamTerm, out: number[]): void {
-  if (isInteger(term)) {
-    const n = Number(term);
-    if (n < 0 || n > 255) throw new BeamError(atom("badarg"));
-    out.push(n);
-    return;
-  }
-  if (isBinary(term)) {
-    for (let i = 0; i < term.bytes.length; i++) out.push(term.bytes[i]);
-    return;
-  }
-  if (isNil(term)) return;
-  if (isCons(term)) {
-    flattenIolistBytes(term.head, out);
-    // Tail of an iolist may be a proper list OR a binary (not a bare integer!)
-    if (isNil(term.tail)) return;
-    if (isCons(term.tail) || isBinary(term.tail)) {
-      flattenIolistBytes(term.tail, out);
-      return;
+const fatalUtf8Decoder = /*#__PURE__*/ new TextDecoder("utf-8", { fatal: true });
+
+// Pass 1: measure total byte length of an iolist (iterative along cons tails)
+export function measureIolist(term: BeamTerm): number {
+  let total = 0;
+  let cur: BeamTerm = term;
+  while (true) {
+    if (isBinary(cur)) {
+      return total + cur.bytes.length;
+    }
+    if (isNil(cur)) {
+      return total;
+    }
+    if (isInteger(cur)) {
+      const n = Number(cur);
+      if (n < 0 || n > 255) throw new BeamError(atom("badarg"));
+      return total + 1;
+    }
+    if (isCons(cur)) {
+      const head = cur.head;
+      if (isBinary(head)) {
+        total += head.bytes.length;
+      } else if (isInteger(head)) {
+        const n = Number(head);
+        if (n < 0 || n > 255) throw new BeamError(atom("badarg"));
+        total += 1;
+      } else if (!isNil(head)) {
+        total += measureIolist(head);
+      }
+      const tail = cur.tail;
+      if (isNil(tail)) return total;
+      if (isBinary(tail)) return total + tail.bytes.length;
+      if (isCons(tail)) {
+        cur = tail;
+        continue;
+      }
+      throw new BeamError(atom("badarg"));
     }
     throw new BeamError(atom("badarg"));
   }
-  throw new BeamError(atom("badarg"));
+}
+
+// Pass 2: copy iolist bytes into preallocated Uint8Array via C++ memcpy (Uint8Array.set)
+function writeIolist(term: BeamTerm, out: Uint8Array, offset: number): number {
+  let cur: BeamTerm = term;
+  while (true) {
+    if (isBinary(cur)) {
+      out.set(cur.bytes, offset);
+      return offset + cur.bytes.length;
+    }
+    if (isNil(cur)) {
+      return offset;
+    }
+    if (isInteger(cur)) {
+      out[offset] = Number(cur);
+      return offset + 1;
+    }
+    if (isCons(cur)) {
+      const head = cur.head;
+      if (isBinary(head)) {
+        out.set(head.bytes, offset);
+        offset += head.bytes.length;
+      } else if (isInteger(head)) {
+        out[offset++] = Number(head);
+      } else if (!isNil(head)) {
+        offset = writeIolist(head, out, offset);
+      }
+      const tail = cur.tail;
+      if (isNil(tail)) return offset;
+      if (isBinary(tail)) {
+        out.set(tail.bytes, offset);
+        return offset + tail.bytes.length;
+      }
+      cur = tail;
+      continue;
+    }
+    return offset;
+  }
+}
+
+export function iolistToUint8Array(term: BeamTerm): Uint8Array {
+  if (isBinary(term)) return term.bytes;
+  if (isNil(term)) return new Uint8Array(0);
+  const total = measureIolist(term);
+  if (total === 0) return new Uint8Array(0);
+  const out = new Uint8Array(total);
+  writeIolist(term, out, 0);
+  return out;
+}
+
+export function flattenIolistBytes(term: BeamTerm, out: number[]): void {
+  const bytes = iolistToUint8Array(term);
+  for (let i = 0; i < bytes.length; i++) out.push(bytes[i]);
 }
 
 function flattenBitstringList(term: BeamTerm, chunks: BeamBinary[]): void {
@@ -234,16 +304,12 @@ export function p_erlang_split_binary_2(b: BeamTerm, pos: BeamTerm): BeamTerm {
 
 export function p_erlang_iolist_size_1(io: BeamTerm): BeamTerm {
   if (isBinary(io)) return io.bytes.length;
-  const bytes: number[] = [];
-  flattenIolistBytes(io, bytes);
-  return bytes.length;
+  return measureIolist(io);
 }
 
 export function p_erlang_iolist_to_binary_1(io: BeamTerm): BeamTerm {
   if (isBinary(io)) return io;
-  const bytes: number[] = [];
-  flattenIolistBytes(io, bytes);
-  return binary(bytes);
+  return binary(iolistToUint8Array(io));
 }
 
 export function p_erlang_iolist_to_iovec_1(io: BeamTerm): BeamTerm {
@@ -254,9 +320,7 @@ export function p_erlang_iolist_to_iovec_1(io: BeamTerm): BeamTerm {
 
 export function p_erlang_list_to_binary_1(l: BeamTerm): BeamTerm {
   if (!isCons(l) && !isNil(l)) throw new BeamError(atom("badarg"));
-  const bytes: number[] = [];
-  flattenIolistBytes(l, bytes);
-  return binary(bytes);
+  return binary(iolistToUint8Array(l));
 }
 
 export function p_erlang_list_to_bitstring_1(l: BeamTerm): BeamTerm {
@@ -366,9 +430,8 @@ export const bif_erlang_atom_to_list_1: BeamFn = (_vm, _p, [a]) => {
 
 function decodeBinaryWithEncoding(b: BeamBinary, encName: string): string {
   if (encName === "utf8" || encName === "unicode") {
-    const decoder = new TextDecoder("utf-8", { fatal: true });
     try {
-      return decoder.decode(b.bytes);
+      return fatalUtf8Decoder.decode(b.bytes);
     } catch {
       throw new BeamError(atom("badarg"));
     }

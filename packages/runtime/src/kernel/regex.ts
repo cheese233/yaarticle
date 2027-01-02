@@ -2,6 +2,7 @@ import {
   ATOM_FALSE,
   ATOM_NIL,
   ATOM_TRUE,
+  BeamMap,
   BeamTerm,
   atom,
   beamMap,
@@ -11,18 +12,23 @@ import {
   isBinary,
   isMap,
   list,
-  mapGet,
-  tuple
+  mapGet
 } from "../terms.js";
 import { BeamError, BeamExtension, BeamFn, BeamVM } from "../vm.js";
 
-function translatePcreToJs(source: string, opts: string): RegExp {
+// WeakMap cache so compiled V8 Irregexp RegExp objects are never recompiled on repeated matches
+const regexCache = /*#__PURE__*/ new WeakMap<BeamMap, RegExp>();
+
+export function translatePcreToJs(source: string, opts: string, extraFlags = ""): RegExp {
   let flags = "";
   let src = source;
   if (opts.includes("i")) flags += "i";
   if (opts.includes("m")) flags += "m";
   if (opts.includes("s")) flags += "s";
   if (opts.includes("u")) flags += "u";
+  for (const ch of extraFlags) {
+    if (!flags.includes(ch)) flags += ch;
+  }
   if (opts.includes("x")) {
     // Strip unescaped whitespace and # comments outside character classes
     let out = "";
@@ -66,14 +72,29 @@ function translatePcreToJs(source: string, opts: string): RegExp {
   return new RegExp(src, flags);
 }
 
+export function getCachedRegExp(regexMap: BeamMap): RegExp | null {
+  let cached = regexCache.get(regexMap);
+  if (cached) return cached;
+  const src = mapGet(regexMap, atom("source"));
+  const opts = mapGet(regexMap, atom("opts"));
+  if (!src || !isBinary(src)) return null;
+  cached = translatePcreToJs(
+    binaryToString(src),
+    opts && isBinary(opts) ? binaryToString(opts) : ""
+  );
+  regexCache.set(regexMap, cached);
+  return cached;
+}
+
 export const bif_beam_js_kernel_regex_compile_2: BeamFn = (_vm, _p, [sourceTerm, optsTerm]) => {
   if (!isBinary(sourceTerm) || !isBinary(optsTerm)) {
     throw new BeamError(atom("badarg"));
   }
   const source = binaryToString(sourceTerm);
   const opts = binaryToString(optsTerm);
+  let compiled: RegExp;
   try {
-    translatePcreToJs(source, opts);
+    compiled = translatePcreToJs(source, opts);
   } catch (e: any) {
     throw new BeamError(
       beamMap([
@@ -83,13 +104,15 @@ export const bif_beam_js_kernel_regex_compile_2: BeamFn = (_vm, _p, [sourceTerm,
       ])
     );
   }
-  return beamMap([
+  const structMap = beamMap([
     [atom("__struct__"), atom("Elixir.Regex")],
     [atom("source"), sourceTerm],
     [atom("opts"), optsTerm],
     [atom("re_pattern"), ATOM_NIL],
     [atom("re_version"), ATOM_NIL]
   ]);
+  regexCache.set(structMap, compiled);
+  return structMap;
 };
 
 export const bif_beam_js_kernel_regex_match_2: BeamFn = (_vm, _p, [left, right]) => {
@@ -110,13 +133,8 @@ export const bif_beam_js_kernel_regex_match_2: BeamFn = (_vm, _p, [left, right])
   if (isMap(right)) {
     const structTag = mapGet(right, atom("__struct__"));
     if (structTag && isAtom(structTag) && structTag.name === "Elixir.Regex") {
-      const src = mapGet(right, atom("source"));
-      const opts = mapGet(right, atom("opts"));
-      if (src && isBinary(src)) {
-        const re = translatePcreToJs(
-          binaryToString(src),
-          opts && isBinary(opts) ? binaryToString(opts) : ""
-        );
+      const re = getCachedRegExp(right);
+      if (re) {
         return re.test(str) ? ATOM_TRUE : ATOM_FALSE;
       }
     }
@@ -133,13 +151,8 @@ export const bif_beam_js_kernel_regex_match_2: BeamFn = (_vm, _p, [left, right])
 
 export const bif_beam_js_kernel_regex_run_2: BeamFn = (_vm, _p, [regexTerm, strTerm]) => {
   if (!isMap(regexTerm) || !isBinary(strTerm)) throw new BeamError(atom("badarg"));
-  const src = mapGet(regexTerm, atom("source"));
-  const opts = mapGet(regexTerm, atom("opts"));
-  if (!src || !isBinary(src)) throw new BeamError(atom("badarg"));
-  const re = translatePcreToJs(
-    binaryToString(src),
-    opts && isBinary(opts) ? binaryToString(opts) : ""
-  );
+  const re = getCachedRegExp(regexTerm);
+  if (!re) throw new BeamError(atom("badarg"));
   const m = re.exec(binaryToString(strTerm));
   if (!m) return ATOM_NIL;
   return list(...Array.from(m, (g) => (g === undefined ? binaryFromString("") : binaryFromString(g))));

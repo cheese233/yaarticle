@@ -48,6 +48,7 @@ defmodule BeamJS do
           @compile {:no_warn_undefined,
                     [
                       :beam_js_kernel_access,
+                      :beam_js_kernel_core,
                       :beam_js_kernel_inspect,
                       :beam_js_kernel_regex,
                       :beam_js_kernel_struct,
