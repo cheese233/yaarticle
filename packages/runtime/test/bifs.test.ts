@@ -24,6 +24,7 @@ import {
   list,
   listToArray,
   registerAllErlangBifs,
+  registerKernelPrimitives,
   tuple
 } from "../src/index.js";
 
@@ -198,5 +199,75 @@ describe("OTP 29 :erlang BIFs (353/353 complete coverage)", () => {
     expect(elems[6].elements[0].tag).toBe("pid");
     expect(NIL.tag).toBe("nil");
     expect(ATOM_OK.name).toBe("ok");
+  });
+
+  it("supports real-world Hex stdlib BIFs (:binary, :lists, :os, Enum, List) and deterministic ETF", async () => {
+    const vm = createVM({ extensions: [registerAllErlangBifs, registerKernelPrimitives] });
+
+    // :binary.copy/1, :binary.at/2, :binary.compile_pattern/1, :binary.matches/2
+    const src = binaryFromString("a,b,,c");
+    const copy = (await vm.run("binary", "copy", [src])) as { bytes: Uint8Array };
+    expect(copy.bytes).not.toBe(src.bytes);
+    expect(binaryToString(copy as any)).toBe("a,b,,c");
+    expect(await vm.run("binary", "at", [src, 0])).toBe(97);
+    expect(await vm.run("binary", "at", [src, 1])).toBe(44);
+
+    const cp = await vm.run("binary", "compile_pattern", [binaryFromString(",")]);
+    const parts = await vm.run("binary", "split", [src, cp, list(atom("global"))]);
+    expect(listToArray(parts).map((b: any) => binaryToString(b))).toEqual(["a", "b", "", "c"]);
+    const matches = await vm.run("binary", "matches", [src, cp]);
+    expect(listToArray(matches).map((t: any) => t.elements)).toEqual([
+      [1, 1],
+      [3, 1],
+      [4, 1]
+    ]);
+
+    // :lists.last/1 & :os.type/0
+    expect(await vm.run("lists", "last", [list(10, 20, 30)])).toBe(30);
+    const osType = (await vm.run("os", "type", [])) as any;
+    expect(osType.tag).toBe("tuple");
+    expect(osType.elements.length).toBe(2);
+
+    // Deterministic ETF: two maps with reversed insertion order produce byte-identical ETF
+    const m1 = beamMap([
+      [atom("z"), 1],
+      [atom("a"), 2],
+      [atom("m"), 3]
+    ]);
+    const m2 = beamMap([
+      [atom("a"), 2],
+      [atom("m"), 3],
+      [atom("z"), 1]
+    ]);
+    const e1 = (await vm.run("erlang", "term_to_binary", [m1, list(atom("deterministic"))])) as {
+      bytes: Uint8Array;
+    };
+    const e2 = (await vm.run("erlang", "term_to_binary", [m2, list(atom("deterministic"))])) as {
+      bytes: Uint8Array;
+    };
+    expect(Array.from(e1.bytes)).toEqual(Array.from(e2.bytes));
+
+    // Enum & List helpers needed by HPAX, Jason, Makeup
+    expect(listToArray(await vm.run("Elixir.Enum", "take", [list(1, 2, 3, 4), 2]))).toEqual([1, 2]);
+    expect(listToArray(await vm.run("Elixir.Enum", "take", [list(1, 2, 3, 4), -2]))).toEqual([3, 4]);
+    expect(await vm.run("Elixir.Enum", "at", [list(10, 20, 30), -1])).toBe(30);
+    const joined = (await vm.run("Elixir.Enum", "join", [
+      list(binaryFromString("a"), 2, atom("c")),
+      binaryFromString("-")
+    ])) as any;
+    expect(binaryToString(joined)).toBe("a-2-c");
+    const intoMap = await vm.run("Elixir.Enum", "into", [
+      list(tuple(atom("k"), 9)),
+      beamMap([])
+    ]);
+    expect(eqExact(intoMap, beamMap([[atom("k"), 9]]))).toBe(true);
+    expect(
+      listToArray(await vm.run("Elixir.List", "flatten", [list(1, list(2, list(3)), 4)]))
+    ).toEqual([1, 2, 3, 4]);
+    expect(
+      binaryToString((await vm.run("Elixir.List", "to_string", [list(72, 105)])) as any)
+    ).toBe("Hi");
+    expect(listToArray(await vm.run("Elixir.List", "wrap", [atom("nil")]))).toEqual([]);
+    expect(listToArray(await vm.run("Elixir.List", "wrap", [42]))).toEqual([42]);
   });
 });

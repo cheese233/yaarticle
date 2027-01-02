@@ -162,6 +162,12 @@ export const bif_lists_append_1: BeamFn = (_vm, _p, [listOfLists]) => {
 
 export const bif_lists_append_2: BeamFn = (_vm, _p, [a, b]) => listAppend(a, b);
 
+export const bif_lists_last_1: BeamFn = (_vm, _p, [l]) => {
+  const arr = listToArray(l);
+  if (arr.length === 0) throw new BeamError(atom("function_clause"));
+  return arr[arr.length - 1];
+};
+
 export const bif_lists_member_2: BeamFn = (_vm, _p, [elem, l]) => {
   const arr = listToArray(l);
   return boolAtom(arr.some((x) => eqExact(x, elem)));
@@ -266,6 +272,15 @@ export const bif_binary_part_3: BeamFn = (_vm, _p, [b, pos, len]) => {
 };
 
 function extractBytePatterns(patternTerm: BeamTerm): Uint8Array[] {
+  // Unwrap compiled pattern {:__beam_cp__, patterns}
+  if (
+    isTuple(patternTerm) &&
+    patternTerm.elements.length === 2 &&
+    isAtom(patternTerm.elements[0]) &&
+    patternTerm.elements[0].name === "__beam_cp__"
+  ) {
+    return extractBytePatterns(patternTerm.elements[1]);
+  }
   if (isBinary(patternTerm)) {
     if (patternTerm.bytes.length === 0) throw new BeamError(atom("badarg"));
     return [patternTerm.bytes];
@@ -285,6 +300,24 @@ function extractBytePatterns(patternTerm: BeamTerm): Uint8Array[] {
   }
   throw new BeamError(atom("badarg"));
 }
+
+export const bif_binary_compile_pattern_1: BeamFn = (_vm, _p, [pattern]) => {
+  // Validate eagerly just like OTP :binary.compile_pattern/1
+  extractBytePatterns(pattern);
+  return tuple(atom("__beam_cp__"), pattern);
+};
+
+export const bif_binary_at_2: BeamFn = (_vm, _p, [b, pos]) => {
+  if (!isBinary(b) || !isInteger(pos)) throw new BeamError(atom("badarg"));
+  const idx = Number(pos);
+  if (idx < 0 || idx >= b.bytes.length) throw new BeamError(atom("badarg"));
+  return b.bytes[idx];
+};
+
+export const bif_binary_copy_1: BeamFn = (_vm, _p, [b]) => {
+  if (!isBinary(b)) throw new BeamError(atom("badarg"));
+  return binary(b.bytes.slice());
+};
 
 function findNextByteMatch(
   sub: Uint8Array,
@@ -426,17 +459,25 @@ export const bif_binary_replace_4: BeamFn = (_vm, _p, [subject, pattern, replace
 };
 
 export const bif_binary_match_2: BeamFn = (_vm, _p, [subject, pattern]) => {
-  if (!isBinary(subject) || !isBinary(pattern)) throw new BeamError(atom("badarg"));
-  const sub = subject.bytes;
-  const pat = pattern.bytes;
-  if (pat.length === 0) throw new BeamError(atom("badarg"));
-  outer: for (let i = 0; i <= sub.length - pat.length; i++) {
-    for (let j = 0; j < pat.length; j++) {
-      if (sub[i + j] !== pat[j]) continue outer;
-    }
-    return tuple(i, pat.length);
+  if (!isBinary(subject)) throw new BeamError(atom("badarg"));
+  const patterns = extractBytePatterns(pattern);
+  const found = findNextByteMatch(subject.bytes, 0, patterns);
+  if (!found) return atom("nomatch");
+  return tuple(found.pos, found.len);
+};
+
+export const bif_binary_matches_2: BeamFn = (_vm, _p, [subject, pattern]) => {
+  if (!isBinary(subject)) throw new BeamError(atom("badarg"));
+  const patterns = extractBytePatterns(pattern);
+  const out: BeamTerm[] = [];
+  let cursor = 0;
+  while (cursor <= subject.bytes.length) {
+    const found = findNextByteMatch(subject.bytes, cursor, patterns);
+    if (!found) break;
+    out.push(tuple(found.pos, found.len));
+    cursor = found.pos + found.len;
   }
-  return atom("nomatch");
+  return list(...out);
 };
 
 export const bif_binary_copy_2: BeamFn = (_vm, _p, [b, n]) => {
@@ -510,4 +551,15 @@ export const bif_unicode_characters_to_list_1: BeamFn = (vm, proc, [data]) => {
   const bin = bif_unicode_characters_to_binary_1(vm, proc, [data]) as { bytes: Uint8Array };
   const str = new TextDecoder("utf-8").decode(bin.bytes);
   return list(...Array.from(str, (c) => c.codePointAt(0)!));
+};
+
+// ---- :os BIF exports ----
+
+export const bif_os_type_0: BeamFn = () => {
+  const p =
+    typeof globalThis !== "undefined" &&
+    (globalThis as { process?: { platform?: string } }).process?.platform;
+  if (p === "win32") return tuple(atom("win32"), atom("nt"));
+  if (p === "darwin") return tuple(atom("unix"), atom("darwin"));
+  return tuple(atom("unix"), atom("linux"));
 };

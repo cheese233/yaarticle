@@ -70,6 +70,7 @@ defmodule BeamJS.AOT do
                  :string,
                  :math,
                  :unicode,
+                 :os,
                  :beam_js_ffi,
                  :beam_js_kernel_access,
                  :beam_js_kernel_inspect,

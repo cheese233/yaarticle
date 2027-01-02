@@ -7,6 +7,7 @@ import {
   binary,
   bitSize,
   bitstring,
+  compareTerm,
   cons,
   existingAtom,
   float,
@@ -66,7 +67,7 @@ function pushU32(out: number[], v: number): void {
   out.push((v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff);
 }
 
-function encodeTerm(term: BeamTerm, out: number[]): void {
+function encodeTerm(term: BeamTerm, out: number[], deterministic = false): void {
   if (isInteger(term)) {
     const bi = toBigInt(term);
     if (bi >= 0n && bi <= 255n) {
@@ -146,8 +147,8 @@ function encodeTerm(term: BeamTerm, out: number[]): void {
     }
     out.push(TAG_LIST_EXT);
     pushU32(out, items.length);
-    for (const it of items) encodeTerm(it, out);
-    encodeTerm(cur, out);
+    for (const it of items) encodeTerm(it, out, deterministic);
+    encodeTerm(cur, out, deterministic);
     return;
   }
 
@@ -159,16 +160,19 @@ function encodeTerm(term: BeamTerm, out: number[]): void {
       out.push(TAG_LARGE_TUPLE_EXT);
       pushU32(out, len);
     }
-    for (const el of term.elements) encodeTerm(el, out);
+    for (const el of term.elements) encodeTerm(el, out, deterministic);
     return;
   }
 
   if (isMap(term)) {
     out.push(TAG_MAP_EXT);
     pushU32(out, term.entries.length);
-    for (const [k, v] of term.entries) {
-      encodeTerm(k, out);
-      encodeTerm(v, out);
+    const entries = deterministic
+      ? term.entries.toSorted((a, b) => compareTerm(a[0], b[0]))
+      : term.entries;
+    for (const [k, v] of entries) {
+      encodeTerm(k, out, deterministic);
+      encodeTerm(v, out, deterministic);
     }
     return;
   }
@@ -398,34 +402,50 @@ function decodeTerm(ctx: DecodeCtx): BeamTerm {
   }
 }
 
-export function encodeEtf(term: BeamTerm): Uint8Array {
+function parseEncodeOpts(optsTerm: BeamTerm): { deterministic: boolean } {
+  let deterministic = false;
+  try {
+    const opts = listToArray(optsTerm);
+    for (const o of opts) {
+      if (isAtom(o) && o.name === "deterministic") deterministic = true;
+    }
+  } catch {
+    throw new BeamError(atom("badarg"));
+  }
+  return { deterministic };
+}
+
+export function encodeEtf(term: BeamTerm, deterministic = false): Uint8Array {
   const out: number[] = [ETF_VERSION];
-  encodeTerm(term, out);
+  encodeTerm(term, out, deterministic);
   return new Uint8Array(out);
 }
 
 export const bif_erlang_term_to_binary_1: BeamFn = (_vm, _p, [term]) => {
-  return binary(encodeEtf(term));
+  return binary(encodeEtf(term, false));
 };
 
-export const bif_erlang_term_to_binary_2: BeamFn = (_vm, _p, [term, _opts]) => {
-  return binary(encodeEtf(term));
+export const bif_erlang_term_to_binary_2: BeamFn = (_vm, _p, [term, opts]) => {
+  const { deterministic } = parseEncodeOpts(opts);
+  return binary(encodeEtf(term, deterministic));
 };
 
 export const bif_erlang_term_to_iovec_1: BeamFn = (_vm, _p, [term]) => {
-  return list(binary(encodeEtf(term)));
+  return list(binary(encodeEtf(term, false)));
 };
 
-export const bif_erlang_term_to_iovec_2: BeamFn = (_vm, _p, [term, _opts]) => {
-  return list(binary(encodeEtf(term)));
+export const bif_erlang_term_to_iovec_2: BeamFn = (_vm, _p, [term, opts]) => {
+  const { deterministic } = parseEncodeOpts(opts);
+  return list(binary(encodeEtf(term, deterministic)));
 };
 
 export const bif_erlang_external_size_1: BeamFn = (_vm, _p, [term]) => {
-  return encodeEtf(term).length;
+  return encodeEtf(term, false).length;
 };
 
-export const bif_erlang_external_size_2: BeamFn = (_vm, _p, [term, _opts]) => {
-  return encodeEtf(term).length;
+export const bif_erlang_external_size_2: BeamFn = (_vm, _p, [term, opts]) => {
+  const { deterministic } = parseEncodeOpts(opts);
+  return encodeEtf(term, deterministic).length;
 };
 
 export const bif_erlang_binary_to_term_1: BeamFn = (_vm, _p, [bin]) => {

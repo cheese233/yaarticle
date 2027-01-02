@@ -78,7 +78,8 @@ export function registerAllErlangBifs(vm: BeamVM): void {
     binary: {},
     string: {},
     math: {},
-    unicode: {}
+    unicode: {},
+    os: {}
   };
 
   for (const [exportName, fn] of Object.entries(std)) {

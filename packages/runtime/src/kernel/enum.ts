@@ -1,15 +1,21 @@
 import {
+  ATOM_FALSE,
+  ATOM_NIL,
+  ATOM_TRUE,
   BeamBinary,
   BeamMap,
   BeamTerm,
   NIL,
   atom,
   binary,
+  binaryFromString,
+  binaryToString,
   bitSize,
   bitstring,
   cons,
   eq,
   isAtom,
+  isBinary,
   isBitstring,
   isCons,
   isFun,
@@ -25,9 +31,11 @@ import {
   mapPut,
   normalizeInt,
   toBigInt,
+  toNumber,
   tuple
 } from "../terms.js";
 import { BeamError, BeamExtension, BeamFn, BeamVM } from "../vm.js";
+import { bif_Elixir_String_Chars_to_string_1 } from "./convert.js";
 
 function toEnumerableArray(enumerable: BeamTerm): BeamTerm[] {
   if (isNil(enumerable)) return [];
@@ -196,11 +204,201 @@ export const bif_Elixir_Collectable_into_1: BeamFn = (vm, _proc, [collectable]) 
   throw new BeamError(atom("badarg"), "Collectable protocol not implemented for term");
 };
 
+export const bif_Elixir_Enum_take_2: BeamFn = (_vm, _p, [enumerable, amount]) => {
+  if (!isInteger(amount)) throw new BeamError(atom("badarg"));
+  const n = toNumber(amount);
+  const items = toEnumerableArray(enumerable);
+  if (n === 0) return NIL;
+  if (n > 0) return list(...items.slice(0, n));
+  return list(...items.slice(Math.max(0, items.length + n)));
+};
+
+export const bif_Elixir_Enum_at_2: BeamFn = (vm, proc, [enumerable, index]) => {
+  return bif_Elixir_Enum_at_3(vm, proc, [enumerable, index, ATOM_NIL]);
+};
+
+export const bif_Elixir_Enum_at_3: BeamFn = (_vm, _p, [enumerable, index, def]) => {
+  if (!isInteger(index)) throw new BeamError(atom("badarg"));
+  const items = toEnumerableArray(enumerable);
+  let idx = toNumber(index);
+  if (idx < 0) idx = items.length + idx;
+  if (idx < 0 || idx >= items.length) return def;
+  return items[idx];
+};
+
+export const bif_Elixir_Enum_random_1: BeamFn = (_vm, _p, [enumerable]) => {
+  const items = toEnumerableArray(enumerable);
+  if (items.length === 0) throw new BeamError(atom("empty_error"), "empty enumerable");
+  return items[Math.floor(Math.random() * items.length)];
+};
+
+export const bif_Elixir_Enum_slice_2: BeamFn = (_vm, _p, [enumerable, range]) => {
+  const items = toEnumerableArray(enumerable);
+  if (isMap(range)) {
+    const st = mapGet(range, atom("__struct__"));
+    if (st && isAtom(st) && st.name === "Elixir.Range") {
+      const len = items.length;
+      let first = toNumber(mapGet(range, atom("first")) as number);
+      let last = toNumber(mapGet(range, atom("last")) as number);
+      const stepTerm = mapGet(range, atom("step"));
+      const step = stepTerm !== undefined && isInteger(stepTerm) ? toNumber(stepTerm) : first <= last ? 1 : -1;
+      if (first < 0) first = Math.max(0, len + first);
+      if (last < 0) last = len + last;
+      if (step <= 0 || first >= len || last < first) return NIL;
+      const clampedLast = Math.min(len - 1, last);
+      const out: BeamTerm[] = [];
+      for (let i = first; i <= clampedLast; i += step) {
+        out.push(items[i]);
+      }
+      return list(...out);
+    }
+  }
+  throw new BeamError(atom("badarg"));
+};
+
+export const bif_Elixir_Enum_reject_2: BeamFn = async (vm, proc, [enumerable, fun]) => {
+  if (!isFun(fun)) throw new BeamError(atom("badarg"));
+  const items = toEnumerableArray(enumerable);
+  const out: BeamTerm[] = [];
+  for (const item of items) {
+    const res = await vm.callFun(proc, fun, [item]);
+    if (res === ATOM_FALSE || res === ATOM_NIL) out.push(item);
+  }
+  return list(...out);
+};
+
+export const bif_Elixir_Enum_with_index_2: BeamFn = async (vm, proc, [enumerable, offsetOrFun]) => {
+  const items = toEnumerableArray(enumerable);
+  if (isFun(offsetOrFun)) {
+    const out: BeamTerm[] = [];
+    for (let i = 0; i < items.length; i++) {
+      out.push(await vm.callFun(proc, offsetOrFun, [items[i], i]));
+    }
+    return list(...out);
+  }
+  if (!isInteger(offsetOrFun)) throw new BeamError(atom("badarg"));
+  const offset = toNumber(offsetOrFun);
+  return list(...items.map((item, i) => tuple(item, offset + i)));
+};
+
+export const bif_Elixir_Enum_join_2: BeamFn = async (vm, proc, [enumerable, joiner]) => {
+  if (!isBinary(joiner)) throw new BeamError(atom("badarg"));
+  const items = toEnumerableArray(enumerable);
+  const parts: string[] = [];
+  for (const item of items) {
+    const strTerm = (await bif_Elixir_String_Chars_to_string_1(vm, proc, [item])) as BeamTerm;
+    parts.push(isBinary(strTerm) ? binaryToString(strTerm) : "");
+  }
+  return binaryFromString(parts.join(binaryToString(joiner)));
+};
+
+function collectInto(items: BeamTerm[], collectable: BeamTerm): BeamTerm {
+  if (isList(collectable)) {
+    const prefix = listToArray(collectable);
+    return list(...prefix, ...items);
+  }
+  if (isMap(collectable)) {
+    let acc: BeamMap = collectable;
+    for (const item of items) {
+      if (!isTuple(item) || item.elements.length !== 2) throw new BeamError(atom("badarg"));
+      acc = mapPut(acc, item.elements[0], item.elements[1]);
+    }
+    return acc;
+  }
+  if (isBitstring(collectable)) {
+    const parts = [collectable, ...(items as BeamBinary[])];
+    let totalBits = 0;
+    for (const p of parts) {
+      if (!isBitstring(p)) throw new BeamError(atom("badarg"));
+      totalBits += bitSize(p);
+    }
+    const out = new Uint8Array(Math.ceil(totalBits / 8));
+    let bitPos = 0;
+    for (const p of parts) {
+      const pBits = bitSize(p);
+      if ((bitPos & 7) === 0 && (pBits & 7) === 0) {
+        out.set(p.bytes.subarray(0, pBits >> 3), bitPos >> 3);
+        bitPos += pBits;
+      } else {
+        for (let i = 0; i < pBits; i++) {
+          const bit = (p.bytes[i >> 3] >> (7 - (i & 7))) & 1;
+          if (bit) out[bitPos >> 3] |= 1 << (7 - (bitPos & 7));
+          bitPos++;
+        }
+      }
+    }
+    return (totalBits & 7) === 0 ? binary(out) : bitstring(out, totalBits);
+  }
+  throw new BeamError(atom("badarg"), "Collectable protocol not implemented for term");
+}
+
+export const bif_Elixir_Enum_into_2: BeamFn = (_vm, _p, [enumerable, collectable]) => {
+  return collectInto(toEnumerableArray(enumerable), collectable);
+};
+
+export const bif_Elixir_Enum_into_3: BeamFn = async (vm, proc, [enumerable, collectable, fun]) => {
+  if (!isFun(fun)) throw new BeamError(atom("badarg"));
+  const items = toEnumerableArray(enumerable);
+  const mapped: BeamTerm[] = [];
+  for (const item of items) {
+    mapped.push(await vm.callFun(proc, fun, [item]));
+  }
+  return collectInto(mapped, collectable);
+};
+
 export const bif_Elixir_List_delete_2: BeamFn = (_vm, _p, [xs, item]) => {
   const arr = listToArray(xs);
   const idx = arr.findIndex((el) => eq(el, item));
   if (idx === -1) return xs;
   return list(...arr.slice(0, idx), ...arr.slice(idx + 1));
+};
+
+export const bif_Elixir_List_flatten_1: BeamFn = (_vm, _p, [l]) => {
+  const out: BeamTerm[] = [];
+  const walk = (term: BeamTerm) => {
+    if (isNil(term)) return;
+    if (isCons(term)) {
+      walk(term.head);
+      walk(term.tail);
+      return;
+    }
+    out.push(term);
+  };
+  walk(l);
+  return list(...out);
+};
+
+export const bif_Elixir_List_to_string_1: BeamFn = (_vm, _p, [data]) => {
+  const parts: string[] = [];
+  const walk = (t: BeamTerm): void => {
+    if (isBinary(t)) {
+      parts.push(binaryToString(t));
+      return;
+    }
+    if (isInteger(t)) {
+      const cp = toNumber(t);
+      if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        throw new BeamError(atom("badarg"));
+      }
+      parts.push(String.fromCodePoint(cp));
+      return;
+    }
+    if (isNil(t)) return;
+    if (isCons(t)) {
+      walk(t.head);
+      walk(t.tail);
+      return;
+    }
+    throw new BeamError(atom("badarg"));
+  };
+  walk(data);
+  return binaryFromString(parts.join(""));
+};
+
+export const bif_Elixir_List_wrap_1: BeamFn = (_vm, _p, [term]) => {
+  if (term === ATOM_NIL) return NIL;
+  if (isList(term)) return term;
+  return list(term);
 };
 
 export function createKernelEnumExtension(): BeamExtension {
@@ -213,13 +411,26 @@ export function createKernelEnumExtension(): BeamExtension {
         "each/2": bif_Elixir_Enum_each_2,
         "to_list/1": bif_Elixir_Enum_to_list_1,
         "reverse/1": bif_Elixir_Enum_reverse_1,
-        "reverse/2": bif_Elixir_Enum_reverse_2
+        "reverse/2": bif_Elixir_Enum_reverse_2,
+        "take/2": bif_Elixir_Enum_take_2,
+        "at/2": bif_Elixir_Enum_at_2,
+        "at/3": bif_Elixir_Enum_at_3,
+        "random/1": bif_Elixir_Enum_random_1,
+        "slice/2": bif_Elixir_Enum_slice_2,
+        "reject/2": bif_Elixir_Enum_reject_2,
+        "with_index/2": bif_Elixir_Enum_with_index_2,
+        "join/2": bif_Elixir_Enum_join_2,
+        "into/2": bif_Elixir_Enum_into_2,
+        "into/3": bif_Elixir_Enum_into_3
       });
       vm.registerBifs("Elixir.Collectable", {
         "into/1": bif_Elixir_Collectable_into_1
       });
       vm.registerBifs("Elixir.List", {
-        "delete/2": bif_Elixir_List_delete_2
+        "delete/2": bif_Elixir_List_delete_2,
+        "flatten/1": bif_Elixir_List_flatten_1,
+        "to_string/1": bif_Elixir_List_to_string_1,
+        "wrap/1": bif_Elixir_List_wrap_1
       });
     }
   };
