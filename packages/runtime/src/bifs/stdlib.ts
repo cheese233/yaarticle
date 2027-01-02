@@ -214,43 +214,87 @@ export const bif_lists_flatten_1: BeamFn = (_vm, _p, [l]) => {
   return list(...out);
 };
 
-export const bif_lists_map_2: BeamFn = async (vm, proc, [fun, l]) => {
+export const bif_lists_map_2: BeamFn = (vm, proc, [fun, l]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const arr = listToArray(l);
-  const out: BeamTerm[] = [];
-  for (const item of arr) {
-    out.push(await vm.callFun(proc, fun, [item]));
+  const out: BeamTerm[] = new Array(arr.length);
+  for (let i = 0; i < arr.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [arr[i]]);
+    if (r instanceof Promise) {
+      return (async () => {
+        out[i] = await r;
+        for (let j = i + 1; j < arr.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [arr[j]]);
+          out[j] = next instanceof Promise ? await next : next;
+        }
+        return list(...out);
+      })();
+    }
+    out[i] = r;
   }
   return list(...out);
 };
 
-export const bif_lists_filter_2: BeamFn = async (vm, proc, [fun, l]) => {
+export const bif_lists_filter_2: BeamFn = (vm, proc, [fun, l]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const arr = listToArray(l);
   const out: BeamTerm[] = [];
-  for (const item of arr) {
-    const res = await vm.callFun(proc, fun, [item]);
-    if (res === ATOM_TRUE) out.push(item);
+  for (let i = 0; i < arr.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [arr[i]]);
+    if (r instanceof Promise) {
+      return (async () => {
+        if ((await r) === ATOM_TRUE) out.push(arr[i]);
+        for (let j = i + 1; j < arr.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [arr[j]]);
+          const res = next instanceof Promise ? await next : next;
+          if (res === ATOM_TRUE) out.push(arr[j]);
+        }
+        return list(...out);
+      })();
+    }
+    if (r === ATOM_TRUE) out.push(arr[i]);
   }
   return list(...out);
 };
 
-export const bif_lists_foldl_3: BeamFn = async (vm, proc, [fun, acc0, l]) => {
+export const bif_lists_foldl_3: BeamFn = (vm, proc, [fun, acc0, l]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const arr = listToArray(l);
   let acc = acc0;
-  for (const item of arr) {
-    acc = await vm.callFun(proc, fun, [item, acc]);
+  for (let i = 0; i < arr.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [arr[i], acc]);
+    if (r instanceof Promise) {
+      return (async () => {
+        let a = await r;
+        for (let j = i + 1; j < arr.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [arr[j], a]);
+          a = next instanceof Promise ? await next : next;
+        }
+        return a;
+      })();
+    }
+    acc = r;
   }
   return acc;
 };
 
-export const bif_lists_foldr_3: BeamFn = async (vm, proc, [fun, acc0, l]) => {
+export const bif_lists_foldr_3: BeamFn = (vm, proc, [fun, acc0, l]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const arr = listToArray(l);
   let acc = acc0;
   for (let i = arr.length - 1; i >= 0; i--) {
-    acc = await vm.callFun(proc, fun, [arr[i], acc]);
+    const r = vm.callFunMaybeAsync(proc, fun, [arr[i], acc]);
+    if (r instanceof Promise) {
+      return (async () => {
+        let a = await r;
+        for (let j = i - 1; j >= 0; j--) {
+          const next = vm.callFunMaybeAsync(proc, fun, [arr[j], a]);
+          a = next instanceof Promise ? await next : next;
+        }
+        return a;
+      })();
+    }
+    acc = r;
   }
   return acc;
 };

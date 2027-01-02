@@ -179,14 +179,14 @@ function formatExceptionMessage(ex: BeamTerm): string {
   }
 }
 
-export const bif_beam_js_kernel_exception_build_2: BeamFn = async (
+export const bif_beam_js_kernel_exception_build_2: BeamFn = (
   vm,
   proc,
   [modOrVal, attrs]
 ) => {
   if (isAtom(modOrVal)) {
     if (vm.hasFunction(modOrVal.name, "exception", 1)) {
-      return vm.call(proc, modOrVal.name, "exception", 1, [attrs]);
+      return vm.callMaybeAsync(proc, modOrVal.name, "exception", 1, [attrs]);
     }
     if (isBinary(attrs)) {
       return makeExStruct(modOrVal.name, [["message", attrs]]);
@@ -283,17 +283,17 @@ export const bif_Elixir_KeyError_exception_1: BeamFn = (_vm, _p, [attrs]) =>
     attrs
   );
 
-export const bif_Elixir_Exception_message_1: BeamFn = async (vm, proc, [ex]) => {
+export const bif_Elixir_Exception_message_1: BeamFn = (vm, proc, [ex]) => {
   if (isMap(ex)) {
     const st = mapGet(ex, atom("__struct__"));
     if (st && isAtom(st) && vm.hasFunction(st.name, "message", 1)) {
-      return vm.call(proc, st.name, "message", 1, [ex]);
+      return vm.callMaybeAsync(proc, st.name, "message", 1, [ex]);
     }
   }
   return binaryFromString(formatExceptionMessage(ex));
 };
 
-export const bif_elixir_erl_pass_no_parens_remote_2: BeamFn = async (vm, proc, [target, field]) => {
+export const bif_elixir_erl_pass_no_parens_remote_2: BeamFn = (vm, proc, [target, field]) => {
   if (isMap(target)) {
     const val = mapGet(target, field);
     if (val !== undefined) return tuple(atom("ok"), val);
@@ -301,7 +301,13 @@ export const bif_elixir_erl_pass_no_parens_remote_2: BeamFn = async (vm, proc, [
   }
   if (isAtom(target) && isAtom(field)) {
     try {
-      const res = await vm.call(proc, target.name, field.name, 0, []);
+      const res = vm.callMaybeAsync(proc, target.name, field.name, 0, []);
+      if (res instanceof Promise) {
+        return res.then(
+          (val) => tuple(atom("ok"), val),
+          (e: any) => tuple(atom("error"), e instanceof BeamError ? e.reason : atom("undef"))
+        );
+      }
       return tuple(atom("ok"), res);
     } catch (e: any) {
       return tuple(atom("error"), e instanceof BeamError ? e.reason : atom("undef"));

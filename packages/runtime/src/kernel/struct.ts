@@ -36,14 +36,23 @@ function toKvPairs(kv: BeamTerm): Array<[BeamTerm, BeamTerm]> {
   throw new BeamError(atom("badarg"));
 }
 
-async function resolveBaseStruct(
+function resolveBaseStruct(
   vm: BeamVM,
   proc: BeamProcess,
   structOrMod: BeamTerm
-): Promise<BeamMap> {
+): BeamMap | Promise<BeamMap> {
   if (isAtom(structOrMod)) {
     if (vm.hasFunction(structOrMod.name, "__struct__", 0)) {
-      const res = await vm.call(proc, structOrMod.name, "__struct__", 0, []);
+      const res = vm.callMaybeAsync(proc, structOrMod.name, "__struct__", 0, []);
+      if (res instanceof Promise) {
+        return res.then((resolved) => {
+          if (isMap(resolved)) return resolved;
+          throw new BeamError(
+            atom("undef"),
+            `Struct ${structOrMod.name} is not defined (missing __struct__/0)`
+          );
+        });
+      }
       if (isMap(res)) return res;
     }
     throw new BeamError(
@@ -57,28 +66,18 @@ async function resolveBaseStruct(
   throw new BeamError(atom("badarg"), "struct/2 expects a struct or struct module atom");
 }
 
-export const bif_beam_js_kernel_struct_struct_2: BeamFn = async (vm, proc, [structOrMod, kv]) => {
-  let acc = await resolveBaseStruct(vm, proc, structOrMod);
+function applyStructFields(base: BeamMap, kv: BeamTerm): BeamMap {
+  let acc = base;
   for (const [k, v] of toKvPairs(kv)) {
     if (isAtom(k) && k.name !== "__struct__" && mapHasKey(acc, k)) {
       acc = mapPut(acc, k, v);
     }
   }
   return acc;
-};
+}
 
-export const bif_beam_js_kernel_struct_struct_bang_2: BeamFn = async (
-  vm,
-  proc,
-  [structOrMod, kv]
-) => {
-  if (isAtom(structOrMod) && vm.hasFunction(structOrMod.name, "__struct__", 1)) {
-    const arg = isMap(kv)
-      ? list(...kv.entries.map(([k, v]) => tuple(k, v)))
-      : kv;
-    return vm.call(proc, structOrMod.name, "__struct__", 1, [arg]);
-  }
-  let acc = await resolveBaseStruct(vm, proc, structOrMod);
+function applyStructBangFields(base: BeamMap, kv: BeamTerm): BeamMap {
+  let acc = base;
   for (const [k, v] of toKvPairs(kv)) {
     if (isAtom(k) && k.name === "__struct__") continue;
     if (!isAtom(k) || !mapHasKey(acc, k)) {
@@ -101,6 +100,32 @@ export const bif_beam_js_kernel_struct_struct_bang_2: BeamFn = async (
     acc = mapPut(acc, k, v);
   }
   return acc;
+}
+
+export const bif_beam_js_kernel_struct_struct_2: BeamFn = (vm, proc, [structOrMod, kv]) => {
+  const base = resolveBaseStruct(vm, proc, structOrMod);
+  if (base instanceof Promise) {
+    return base.then((b) => applyStructFields(b, kv));
+  }
+  return applyStructFields(base, kv);
+};
+
+export const bif_beam_js_kernel_struct_struct_bang_2: BeamFn = (
+  vm,
+  proc,
+  [structOrMod, kv]
+) => {
+  if (isAtom(structOrMod) && vm.hasFunction(structOrMod.name, "__struct__", 1)) {
+    const arg = isMap(kv)
+      ? list(...kv.entries.map(([k, v]) => tuple(k, v)))
+      : kv;
+    return vm.callMaybeAsync(proc, structOrMod.name, "__struct__", 1, [arg]);
+  }
+  const base = resolveBaseStruct(vm, proc, structOrMod);
+  if (base instanceof Promise) {
+    return base.then((b) => applyStructBangFields(b, kv));
+  }
+  return applyStructBangFields(base, kv);
 };
 
 export function createKernelStructExtension(): BeamExtension {

@@ -20,12 +20,18 @@ export const bif_erlang_apply_2: BeamFn = (vm, proc, [fun, argsList]) => {
   } catch {
     throw new BeamError(atom("badarg"));
   }
-  return vm.callFun(proc, fun, args);
+  return vm.callFunMaybeAsync(proc, fun, args);
 };
 
 export const bif_erlang_apply_3: BeamFn = (vm, proc, [mod, fn, argsList]) => {
   if (!isAtom(mod) || !isAtom(fn)) throw new BeamError(atom("badarg"));
-  return vm.apply(proc, mod.name, fn.name, argsList);
+  let args: BeamTerm[];
+  try {
+    args = listToArray(argsList);
+  } catch {
+    throw new BeamError(atom("badarg"));
+  }
+  return vm.callMaybeAsync(proc, mod.name, fn.name, args.length, args);
 };
 
 export const bif_erlang_error_1: BeamFn = (_vm, _p, [reason]) => {

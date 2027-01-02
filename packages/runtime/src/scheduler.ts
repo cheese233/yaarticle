@@ -40,6 +40,20 @@ export class BeamProcess {
   priority: "low" | "normal" | "high" | "max" = "normal";
   groupLeaderPid: BeamPid;
   registeredName: string | null = null;
+  // Per-process scratch slots for zero-allocation mutual tail calls
+  tcFn: ((...args: any[]) => any) | null = null;
+  tcMod = "";
+  tcName = "";
+  tcArity = 0;
+  tc0: BeamTerm = undefined as unknown as BeamTerm;
+  tc1: BeamTerm = undefined as unknown as BeamTerm;
+  tc2: BeamTerm = undefined as unknown as BeamTerm;
+  tc3: BeamTerm = undefined as unknown as BeamTerm;
+  tc4: BeamTerm = undefined as unknown as BeamTerm;
+  tc5: BeamTerm = undefined as unknown as BeamTerm;
+  tc6: BeamTerm = undefined as unknown as BeamTerm;
+  tc7: BeamTerm = undefined as unknown as BeamTerm;
+  tcExtra: BeamTerm[] | null = null;
   private waiter: (() => void) | null = null;
   private resumeWaiter: (() => void) | null = null;
 

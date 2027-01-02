@@ -64,31 +64,63 @@ function toEnumerableArray(enumerable: BeamTerm): BeamTerm[] {
   throw new BeamError(atom("badarg"), "Enumerable protocol not implemented for term");
 }
 
-export const bif_Elixir_Enum_reduce_3: BeamFn = async (vm, proc, [enumerable, acc0, fun]) => {
+export const bif_Elixir_Enum_reduce_3: BeamFn = (vm, proc, [enumerable, acc0, fun]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const items = toEnumerableArray(enumerable);
   let acc = acc0;
-  for (const item of items) {
-    acc = await vm.callFun(proc, fun, [item, acc]);
+  for (let i = 0; i < items.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [items[i], acc]);
+    if (r instanceof Promise) {
+      return (async () => {
+        let a = await r;
+        for (let j = i + 1; j < items.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [items[j], a]);
+          a = next instanceof Promise ? await next : next;
+        }
+        return a;
+      })();
+    }
+    acc = r;
   }
   return acc;
 };
 
-export const bif_Elixir_Enum_map_2: BeamFn = async (vm, proc, [enumerable, fun]) => {
+export const bif_Elixir_Enum_map_2: BeamFn = (vm, proc, [enumerable, fun]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const items = toEnumerableArray(enumerable);
-  const out: BeamTerm[] = [];
-  for (const item of items) {
-    out.push(await vm.callFun(proc, fun, [item]));
+  const out: BeamTerm[] = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [items[i]]);
+    if (r instanceof Promise) {
+      return (async () => {
+        out[i] = await r;
+        for (let j = i + 1; j < items.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [items[j]]);
+          out[j] = next instanceof Promise ? await next : next;
+        }
+        return list(...out);
+      })();
+    }
+    out[i] = r;
   }
   return list(...out);
 };
 
-export const bif_Elixir_Enum_each_2: BeamFn = async (vm, proc, [enumerable, fun]) => {
+export const bif_Elixir_Enum_each_2: BeamFn = (vm, proc, [enumerable, fun]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const items = toEnumerableArray(enumerable);
-  for (const item of items) {
-    await vm.callFun(proc, fun, [item]);
+  for (let i = 0; i < items.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [items[i]]);
+    if (r instanceof Promise) {
+      return (async () => {
+        await r;
+        for (let j = i + 1; j < items.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [items[j]]);
+          if (next instanceof Promise) await next;
+        }
+        return atom("ok");
+      })();
+    }
   }
   return atom("ok");
 };
@@ -256,23 +288,46 @@ export const bif_Elixir_Enum_slice_2: BeamFn = (_vm, _p, [enumerable, range]) =>
   throw new BeamError(atom("badarg"));
 };
 
-export const bif_Elixir_Enum_reject_2: BeamFn = async (vm, proc, [enumerable, fun]) => {
+export const bif_Elixir_Enum_reject_2: BeamFn = (vm, proc, [enumerable, fun]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const items = toEnumerableArray(enumerable);
   const out: BeamTerm[] = [];
-  for (const item of items) {
-    const res = await vm.callFun(proc, fun, [item]);
-    if (res === ATOM_FALSE || res === ATOM_NIL) out.push(item);
+  for (let i = 0; i < items.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [items[i]]);
+    if (r instanceof Promise) {
+      return (async () => {
+        const first = await r;
+        if (first === ATOM_FALSE || first === ATOM_NIL) out.push(items[i]);
+        for (let j = i + 1; j < items.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [items[j]]);
+          const res = next instanceof Promise ? await next : next;
+          if (res === ATOM_FALSE || res === ATOM_NIL) out.push(items[j]);
+        }
+        return list(...out);
+      })();
+    }
+    if (r === ATOM_FALSE || r === ATOM_NIL) out.push(items[i]);
   }
   return list(...out);
 };
 
-export const bif_Elixir_Enum_with_index_2: BeamFn = async (vm, proc, [enumerable, offsetOrFun]) => {
+export const bif_Elixir_Enum_with_index_2: BeamFn = (vm, proc, [enumerable, offsetOrFun]) => {
   const items = toEnumerableArray(enumerable);
   if (isFun(offsetOrFun)) {
-    const out: BeamTerm[] = [];
+    const out: BeamTerm[] = new Array(items.length);
     for (let i = 0; i < items.length; i++) {
-      out.push(await vm.callFun(proc, offsetOrFun, [items[i], i]));
+      const r = vm.callFunMaybeAsync(proc, offsetOrFun, [items[i], i]);
+      if (r instanceof Promise) {
+        return (async () => {
+          out[i] = await r;
+          for (let j = i + 1; j < items.length; j++) {
+            const next = vm.callFunMaybeAsync(proc, offsetOrFun, [items[j], j]);
+            out[j] = next instanceof Promise ? await next : next;
+          }
+          return list(...out);
+        })();
+      }
+      out[i] = r;
     }
     return list(...out);
   }
@@ -281,12 +336,12 @@ export const bif_Elixir_Enum_with_index_2: BeamFn = async (vm, proc, [enumerable
   return list(...items.map((item, i) => tuple(item, offset + i)));
 };
 
-export const bif_Elixir_Enum_join_2: BeamFn = async (vm, proc, [enumerable, joiner]) => {
+export const bif_Elixir_Enum_join_2: BeamFn = (vm, proc, [enumerable, joiner]) => {
   if (!isBinary(joiner)) throw new BeamError(atom("badarg"));
   const items = toEnumerableArray(enumerable);
   const parts: string[] = [];
   for (const item of items) {
-    const strTerm = (await bif_Elixir_String_Chars_to_string_1(vm, proc, [item])) as BeamTerm;
+    const strTerm = bif_Elixir_String_Chars_to_string_1(vm, proc, [item]) as BeamTerm;
     parts.push(isBinary(strTerm) ? binaryToString(strTerm) : "");
   }
   return binaryFromString(parts.join(binaryToString(joiner)));
@@ -336,12 +391,23 @@ export const bif_Elixir_Enum_into_2: BeamFn = (_vm, _p, [enumerable, collectable
   return collectInto(toEnumerableArray(enumerable), collectable);
 };
 
-export const bif_Elixir_Enum_into_3: BeamFn = async (vm, proc, [enumerable, collectable, fun]) => {
+export const bif_Elixir_Enum_into_3: BeamFn = (vm, proc, [enumerable, collectable, fun]) => {
   if (!isFun(fun)) throw new BeamError(atom("badarg"));
   const items = toEnumerableArray(enumerable);
-  const mapped: BeamTerm[] = [];
-  for (const item of items) {
-    mapped.push(await vm.callFun(proc, fun, [item]));
+  const mapped: BeamTerm[] = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const r = vm.callFunMaybeAsync(proc, fun, [items[i]]);
+    if (r instanceof Promise) {
+      return (async () => {
+        mapped[i] = await r;
+        for (let j = i + 1; j < items.length; j++) {
+          const next = vm.callFunMaybeAsync(proc, fun, [items[j]]);
+          mapped[j] = next instanceof Promise ? await next : next;
+        }
+        return collectInto(mapped, collectable);
+      })();
+    }
+    mapped[i] = r;
   }
   return collectInto(mapped, collectable);
 };

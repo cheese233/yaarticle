@@ -120,26 +120,27 @@ function ensureAccessCallbacks(vm: BeamVM): void {
       return rest.length === 0 ? atom("pop") : accessPop(v, p, sub, rest, false);
     },
     "put/2": (_v, _p, [old, value]) => tuple(old, value),
-    "upd/2": async (v, p, [old, fun]) => {
-      const next = await v.callFun(p, fun as any, [old]);
+    "upd/2": (v, p, [old, fun]) => {
+      const next = v.callFunMaybeAsync(p, fun as any, [old]);
+      if (next instanceof Promise) return next.then((n) => tuple(old, n));
       return tuple(old, next);
     }
   });
 }
 
-async function accessGet(
+function accessGet(
   vm: BeamVM,
   proc: BeamProcess,
   data: BeamTerm,
   steps: AccessStep[]
-): Promise<BeamTerm> {
+): BeamTerm | Promise<BeamTerm> {
   if (steps.length === 0) return data;
   const [{ dot, key }, ...rest] = steps;
 
   if (!dot && isFun(key) && key.arity === 3) {
     ensureAccessCallbacks(vm);
     const cb = makeFun(ACCESS_MOD, "get", 1, [jsRef(rest)]);
-    return vm.callFun(proc, key, [atom("get"), data, cb]);
+    return vm.callFunMaybeAsync(proc, key, [atom("get"), data, cb]);
   }
 
   if (data === ATOM_NIL) return ATOM_NIL;
@@ -163,23 +164,51 @@ async function accessGet(
   return accessGet(vm, proc, nextVal, rest);
 }
 
-async function accessGetAndUpdate(
+function finalizeGetAndUpdate(
+  data: BeamTerm,
+  dot: boolean,
+  key: BeamTerm,
+  curVal: BeamTerm,
+  res: BeamTerm
+): BeamTerm {
+  if (eqExact(res, atom("pop"))) {
+    if (dot) throw new BeamError(atom("badarg"), "cannot pop from struct/dot access");
+    if (isMap(data)) {
+      return tuple(curVal, mapRemove(data, key));
+    }
+    const [popped, nextKw] = kwPop(data, key);
+    return tuple(popped, nextKw);
+  }
+  if (!isTuple(res) || res.elements.length !== 2) {
+    throw new BeamError(
+      atom("badarg"),
+      "get_and_update_in callback must return {get, update} or :pop"
+    );
+  }
+  const [getVal, newVal] = res.elements;
+  if (isMap(data)) {
+    return tuple(getVal, mapPut(data, key, newVal));
+  }
+  return tuple(getVal, kwPut(data, key, newVal));
+}
+
+function accessGetAndUpdate(
   vm: BeamVM,
   proc: BeamProcess,
   data: BeamTerm,
   steps: AccessStep[],
   fun: BeamTerm
-): Promise<BeamTerm> {
+): BeamTerm | Promise<BeamTerm> {
   if (steps.length === 0) {
     if (!isFun(fun)) throw new BeamError(atom("badarg"));
-    return vm.callFun(proc, fun, [data]);
+    return vm.callFunMaybeAsync(proc, fun, [data]);
   }
   const [{ dot, key }, ...rest] = steps;
 
   if (!dot && isFun(key) && key.arity === 3) {
     ensureAccessCallbacks(vm);
     const cb = makeFun(ACCESS_MOD, "gu", 1, [jsRef(rest), fun]);
-    return vm.callFun(proc, key, [atom("get_and_update"), data, cb]);
+    return vm.callFunMaybeAsync(proc, key, [atom("get_and_update"), data, cb]);
   }
 
   const isLeaf = rest.length === 0;
@@ -214,37 +243,22 @@ async function accessGetAndUpdate(
   }
 
   const res = isLeaf
-    ? await vm.callFun(proc, fun as any, [curVal])
-    : await accessGetAndUpdate(vm, proc, curVal, rest, fun);
+    ? vm.callFunMaybeAsync(proc, fun as any, [curVal])
+    : accessGetAndUpdate(vm, proc, curVal, rest, fun);
 
-  if (eqExact(res, atom("pop"))) {
-    if (dot) throw new BeamError(atom("badarg"), "cannot pop from struct/dot access");
-    if (isMap(data)) {
-      return tuple(curVal, mapRemove(data, key));
-    }
-    const [popped, nextKw] = kwPop(data, key);
-    return tuple(popped, nextKw);
+  if (res instanceof Promise) {
+    return res.then((r) => finalizeGetAndUpdate(data, dot, key, curVal, r));
   }
-  if (!isTuple(res) || res.elements.length !== 2) {
-    throw new BeamError(
-      atom("badarg"),
-      "get_and_update_in callback must return {get, update} or :pop"
-    );
-  }
-  const [getVal, newVal] = res.elements;
-  if (isMap(data)) {
-    return tuple(getVal, mapPut(data, key, newVal));
-  }
-  return tuple(getVal, kwPut(data, key, newVal));
+  return finalizeGetAndUpdate(data, dot, key, curVal, res);
 }
 
-async function accessPop(
+function accessPop(
   vm: BeamVM,
   proc: BeamProcess,
   data: BeamTerm,
   steps: AccessStep[],
   isRoot = true
-): Promise<BeamTerm> {
+): BeamTerm | Promise<BeamTerm> {
   if (steps.length === 0) throw new BeamError(atom("badarg"));
   const [{ dot, key }, ...rest] = steps;
 
@@ -258,7 +272,7 @@ async function accessPop(
   if (!dot && isFun(key) && key.arity === 3) {
     ensureAccessCallbacks(vm);
     const cb = makeFun(ACCESS_MOD, "pop", 1, [jsRef(rest)]);
-    return vm.callFun(proc, key, [atom("get_and_update"), data, cb]);
+    return vm.callFunMaybeAsync(proc, key, [atom("get_and_update"), data, cb]);
   }
 
   if (rest.length === 0) {
@@ -288,8 +302,15 @@ async function accessPop(
     const sub = mapGet(data, key);
     if (sub === undefined) throw new BeamError(tuple(atom("badkey"), key, data));
     if (sub === ATOM_NIL) return tuple(ATOM_NIL, data);
-    const res = (await accessPop(vm, proc, sub, rest, false)) as { elements: readonly BeamTerm[] };
-    return tuple(res.elements[0], mapPut(data, key, res.elements[1]));
+    const res = accessPop(vm, proc, sub, rest, false);
+    if (res instanceof Promise) {
+      return res.then((r) => {
+        const t = r as { elements: readonly BeamTerm[] };
+        return tuple(t.elements[0], mapPut(data, key, t.elements[1]));
+      });
+    }
+    const t = res as { elements: readonly BeamTerm[] };
+    return tuple(t.elements[0], mapPut(data, key, t.elements[1]));
   }
 
   if (isMap(data)) {
@@ -299,8 +320,15 @@ async function accessPop(
     const sub = mapGet(data, key);
     if (sub === undefined) return tuple(ATOM_NIL, data);
     if (sub === ATOM_NIL) return tuple(ATOM_NIL, mapRemove(data, key));
-    const res = (await accessPop(vm, proc, sub, rest, false)) as { elements: readonly BeamTerm[] };
-    return tuple(res.elements[0], mapPut(data, key, res.elements[1]));
+    const res = accessPop(vm, proc, sub, rest, false);
+    if (res instanceof Promise) {
+      return res.then((r) => {
+        const t = r as { elements: readonly BeamTerm[] };
+        return tuple(t.elements[0], mapPut(data, key, t.elements[1]));
+      });
+    }
+    const t = res as { elements: readonly BeamTerm[] };
+    return tuple(t.elements[0], mapPut(data, key, t.elements[1]));
   }
   if (isList(data) && isKeywordList(data)) {
     const { found, value } = kwGet(data, key);
@@ -309,19 +337,26 @@ async function accessPop(
       const [, nextKw] = kwPop(data, key);
       return tuple(ATOM_NIL, nextKw);
     }
-    const res = (await accessPop(vm, proc, value, rest, false)) as { elements: readonly BeamTerm[] };
-    return tuple(res.elements[0], kwPut(data, key, res.elements[1]));
+    const res = accessPop(vm, proc, value, rest, false);
+    if (res instanceof Promise) {
+      return res.then((r) => {
+        const t = r as { elements: readonly BeamTerm[] };
+        return tuple(t.elements[0], kwPut(data, key, t.elements[1]));
+      });
+    }
+    const t = res as { elements: readonly BeamTerm[] };
+    return tuple(t.elements[0], kwPut(data, key, t.elements[1]));
   }
   throw new BeamError(atom("badarg"));
 }
 
-export const bif_beam_js_kernel_access_get_in_2: BeamFn = async (vm, proc, [data, keysTerm]) => {
+export const bif_beam_js_kernel_access_get_in_2: BeamFn = (vm, proc, [data, keysTerm]) => {
   const steps = listToArray(keysTerm).map(unwrapStep);
   if (steps.length === 0) throw new BeamError(atom("badarg"));
   return accessGet(vm, proc, data, steps);
 };
 
-export const bif_beam_js_kernel_access_get_and_update_in_3: BeamFn = async (
+export const bif_beam_js_kernel_access_get_and_update_in_3: BeamFn = (
   vm,
   proc,
   [data, keysTerm, fun]
@@ -331,7 +366,7 @@ export const bif_beam_js_kernel_access_get_and_update_in_3: BeamFn = async (
   return accessGetAndUpdate(vm, proc, data, steps, fun);
 };
 
-export const bif_beam_js_kernel_access_put_in_3: BeamFn = async (
+export const bif_beam_js_kernel_access_put_in_3: BeamFn = (
   vm,
   proc,
   [data, keysTerm, value]
@@ -340,13 +375,14 @@ export const bif_beam_js_kernel_access_put_in_3: BeamFn = async (
   if (steps.length === 0) throw new BeamError(atom("badarg"));
   ensureAccessCallbacks(vm);
   const updater = makeFun(ACCESS_MOD, "put", 1, [value]);
-  const res = (await accessGetAndUpdate(vm, proc, data, steps, updater)) as {
-    elements: readonly BeamTerm[];
-  };
-  return res.elements[1];
+  const res = accessGetAndUpdate(vm, proc, data, steps, updater);
+  if (res instanceof Promise) {
+    return res.then((r) => (r as { elements: readonly BeamTerm[] }).elements[1]);
+  }
+  return (res as { elements: readonly BeamTerm[] }).elements[1];
 };
 
-export const bif_beam_js_kernel_access_update_in_3: BeamFn = async (
+export const bif_beam_js_kernel_access_update_in_3: BeamFn = (
   vm,
   proc,
   [data, keysTerm, fun]
@@ -355,24 +391,28 @@ export const bif_beam_js_kernel_access_update_in_3: BeamFn = async (
   if (steps.length === 0 || !isFun(fun)) throw new BeamError(atom("badarg"));
   ensureAccessCallbacks(vm);
   const updater = makeFun(ACCESS_MOD, "upd", 1, [fun]);
-  const res = (await accessGetAndUpdate(vm, proc, data, steps, updater)) as {
-    elements: readonly BeamTerm[];
-  };
-  return res.elements[1];
+  const res = accessGetAndUpdate(vm, proc, data, steps, updater);
+  if (res instanceof Promise) {
+    return res.then((r) => (r as { elements: readonly BeamTerm[] }).elements[1]);
+  }
+  return (res as { elements: readonly BeamTerm[] }).elements[1];
 };
 
-export const bif_beam_js_kernel_access_pop_in_2: BeamFn = async (vm, proc, [data, keysTerm]) => {
+export const bif_beam_js_kernel_access_pop_in_2: BeamFn = (vm, proc, [data, keysTerm]) => {
   const steps = listToArray(keysTerm).map(unwrapStep);
   if (steps.length === 0) throw new BeamError(atom("badarg"));
   return accessPop(vm, proc, data, steps);
 };
 
-export const bif_Elixir_Access_get_2: BeamFn = async (vm, proc, [data, key]) => {
+export const bif_Elixir_Access_get_2: BeamFn = (vm, proc, [data, key]) => {
   return accessGet(vm, proc, data, [{ dot: false, key }]);
 };
 
-export const bif_Elixir_Access_get_3: BeamFn = async (vm, proc, [data, key, defaultVal]) => {
-  const val = await accessGet(vm, proc, data, [{ dot: false, key }]);
+export const bif_Elixir_Access_get_3: BeamFn = (vm, proc, [data, key, defaultVal]) => {
+  const val = accessGet(vm, proc, data, [{ dot: false, key }]);
+  if (val instanceof Promise) {
+    return val.then((v) => (v === ATOM_NIL ? defaultVal : v));
+  }
   return val === ATOM_NIL ? defaultVal : val;
 };
 

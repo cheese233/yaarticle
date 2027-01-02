@@ -193,24 +193,24 @@ function formatFloatShort(val: number): string {
   return s;
 }
 
-export const bif_erlang_byte_size_1: BeamFn = (_vm, _p, [b]) => {
+export function p_erlang_byte_size_1(b: BeamTerm): BeamTerm {
   if (!isBitstring(b)) throw new BeamError(atom("badarg"));
   return Math.ceil(bitSize(b) / 8);
-};
+}
 
-export const bif_erlang_bit_size_1: BeamFn = (_vm, _p, [b]) => {
+export function p_erlang_bit_size_1(b: BeamTerm): BeamTerm {
   if (!isBitstring(b)) throw new BeamError(atom("badarg"));
   return bitSize(b);
-};
+}
 
-export const bif_erlang_binary_part_2: BeamFn = (_vm, _p, [b, posLen]) => {
+export function p_erlang_binary_part_2(b: BeamTerm, posLen: BeamTerm): BeamTerm {
   if (!isBinary(b) || !isTuple(posLen) || posLen.elements.length !== 2) {
     throw new BeamError(atom("badarg"));
   }
-  return bif_erlang_binary_part_3(_vm, _p, [b, posLen.elements[0], posLen.elements[1]]);
-};
+  return p_erlang_binary_part_3(b, posLen.elements[0], posLen.elements[1]);
+}
 
-export const bif_erlang_binary_part_3: BeamFn = (_vm, _p, [b, pos, len]) => {
+export function p_erlang_binary_part_3(b: BeamTerm, pos: BeamTerm, len: BeamTerm): BeamTerm {
   if (!isBinary(b) || !isInteger(pos) || !isInteger(len)) {
     throw new BeamError(atom("badarg"));
   }
@@ -223,43 +223,43 @@ export const bif_erlang_binary_part_3: BeamFn = (_vm, _p, [b, pos, len]) => {
     throw new BeamError(atom("badarg"));
   }
   return binary(b.bytes.subarray(start, end));
-};
+}
 
-export const bif_erlang_split_binary_2: BeamFn = (_vm, _p, [b, pos]) => {
+export function p_erlang_split_binary_2(b: BeamTerm, pos: BeamTerm): BeamTerm {
   if (!isBinary(b) || !isInteger(pos)) throw new BeamError(atom("badarg"));
   const p = Number(pos);
   if (p < 0 || p > b.bytes.length) throw new BeamError(atom("badarg"));
   return tuple(binary(b.bytes.subarray(0, p)), binary(b.bytes.subarray(p)));
-};
+}
 
-export const bif_erlang_iolist_size_1: BeamFn = (_vm, _p, [io]) => {
+export function p_erlang_iolist_size_1(io: BeamTerm): BeamTerm {
   if (isBinary(io)) return io.bytes.length;
   const bytes: number[] = [];
   flattenIolistBytes(io, bytes);
   return bytes.length;
-};
+}
 
-export const bif_erlang_iolist_to_binary_1: BeamFn = (_vm, _p, [io]) => {
+export function p_erlang_iolist_to_binary_1(io: BeamTerm): BeamTerm {
   if (isBinary(io)) return io;
   const bytes: number[] = [];
   flattenIolistBytes(io, bytes);
   return binary(bytes);
-};
+}
 
-export const bif_erlang_iolist_to_iovec_1: BeamFn = (_vm, _p, [io]) => {
+export function p_erlang_iolist_to_iovec_1(io: BeamTerm): BeamTerm {
   if (isBinary(io)) return io.bytes.length === 0 ? NIL : list(io);
-  const bin = bif_erlang_iolist_to_binary_1(_vm, _p, [io]) as BeamBinary;
+  const bin = p_erlang_iolist_to_binary_1(io) as BeamBinary;
   return bin.bytes.length === 0 ? NIL : list(bin);
-};
+}
 
-export const bif_erlang_list_to_binary_1: BeamFn = (_vm, _p, [l]) => {
+export function p_erlang_list_to_binary_1(l: BeamTerm): BeamTerm {
   if (!isCons(l) && !isNil(l)) throw new BeamError(atom("badarg"));
   const bytes: number[] = [];
   flattenIolistBytes(l, bytes);
   return binary(bytes);
-};
+}
 
-export const bif_erlang_list_to_bitstring_1: BeamFn = (_vm, _p, [l]) => {
+export function p_erlang_list_to_bitstring_1(l: BeamTerm): BeamTerm {
   if (!isCons(l) && !isNil(l)) throw new BeamError(atom("badarg"));
   const chunks: BeamBinary[] = [];
   flattenBitstringList(l, chunks);
@@ -281,14 +281,14 @@ export const bif_erlang_list_to_bitstring_1: BeamFn = (_vm, _p, [l]) => {
     }
   }
   return bitstring(outBytes, totalBits);
-};
+}
 
-export const bif_erlang_binary_to_list_1: BeamFn = (_vm, _p, [b]) => {
+export function p_erlang_binary_to_list_1(b: BeamTerm): BeamTerm {
   if (!isBinary(b)) throw new BeamError(atom("badarg"));
   return list(...Array.from(b.bytes));
-};
+}
 
-export const bif_erlang_binary_to_list_3: BeamFn = (_vm, _p, [b, start, stop]) => {
+export function p_erlang_binary_to_list_3(b: BeamTerm, start: BeamTerm, stop: BeamTerm): BeamTerm {
   if (!isBinary(b) || !isInteger(start) || !isInteger(stop)) {
     throw new BeamError(atom("badarg"));
   }
@@ -298,9 +298,9 @@ export const bif_erlang_binary_to_list_3: BeamFn = (_vm, _p, [b, start, stop]) =
     throw new BeamError(atom("badarg"));
   }
   return list(...Array.from(b.bytes.subarray(s - 1, e)));
-};
+}
 
-export const bif_erlang_bitstring_to_list_1: BeamFn = (_vm, _p, [b]) => {
+export function p_erlang_bitstring_to_list_1(b: BeamTerm): BeamTerm {
   if (!isBitstring(b)) throw new BeamError(atom("badarg"));
   const bits = bitSize(b);
   const fullBytes = bits >> 3;
@@ -312,7 +312,28 @@ export const bif_erlang_bitstring_to_list_1: BeamFn = (_vm, _p, [b]) => {
     items.push(bitstring(new Uint8Array([lastByte]), rem));
   }
   return list(...items);
-};
+}
+
+export const bif_erlang_byte_size_1: BeamFn = (_vm, _p, [b]) => p_erlang_byte_size_1(b);
+export const bif_erlang_bit_size_1: BeamFn = (_vm, _p, [b]) => p_erlang_bit_size_1(b);
+export const bif_erlang_binary_part_2: BeamFn = (_vm, _p, [b, pl]) => p_erlang_binary_part_2(b, pl);
+export const bif_erlang_binary_part_3: BeamFn = (_vm, _p, [b, pos, len]) =>
+  p_erlang_binary_part_3(b, pos, len);
+export const bif_erlang_split_binary_2: BeamFn = (_vm, _p, [b, pos]) =>
+  p_erlang_split_binary_2(b, pos);
+export const bif_erlang_iolist_size_1: BeamFn = (_vm, _p, [io]) => p_erlang_iolist_size_1(io);
+export const bif_erlang_iolist_to_binary_1: BeamFn = (_vm, _p, [io]) =>
+  p_erlang_iolist_to_binary_1(io);
+export const bif_erlang_iolist_to_iovec_1: BeamFn = (_vm, _p, [io]) =>
+  p_erlang_iolist_to_iovec_1(io);
+export const bif_erlang_list_to_binary_1: BeamFn = (_vm, _p, [l]) => p_erlang_list_to_binary_1(l);
+export const bif_erlang_list_to_bitstring_1: BeamFn = (_vm, _p, [l]) =>
+  p_erlang_list_to_bitstring_1(l);
+export const bif_erlang_binary_to_list_1: BeamFn = (_vm, _p, [b]) => p_erlang_binary_to_list_1(b);
+export const bif_erlang_binary_to_list_3: BeamFn = (_vm, _p, [b, s, e]) =>
+  p_erlang_binary_to_list_3(b, s, e);
+export const bif_erlang_bitstring_to_list_1: BeamFn = (_vm, _p, [b]) =>
+  p_erlang_bitstring_to_list_1(b);
 
 export const bif_erlang_atom_to_binary_1: BeamFn = (_vm, _p, [a]) => {
   if (!isAtom(a)) throw new BeamError(atom("badarg"));
