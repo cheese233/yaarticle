@@ -268,7 +268,7 @@ export const bif_binary_part_3: BeamFn = (_vm, _p, [b, pos, len]) => {
   if (start < 0 || end < 0 || start > b.bytes.length || end > b.bytes.length) {
     throw new BeamError(atom("badarg"));
   }
-  return binary(b.bytes.slice(start, end));
+  return binary(b.bytes.subarray(start, end));
 };
 
 function extractBytePatterns(patternTerm: BeamTerm): Uint8Array[] {
@@ -382,13 +382,13 @@ export const bif_binary_split_3: BeamFn = (_vm, _p, [subject, pattern, opts]) =>
   while (true) {
     const found = findNextByteMatch(sub, cursor, patterns);
     if (!found) {
-      parts.push(sub.slice(cursor));
+      parts.push(sub.subarray(cursor));
       break;
     }
-    parts.push(sub.slice(cursor, found.pos));
+    parts.push(sub.subarray(cursor, found.pos));
     cursor = found.pos + found.len;
     if (!isGlobal) {
-      parts.push(sub.slice(cursor));
+      parts.push(sub.subarray(cursor));
       break;
     }
   }

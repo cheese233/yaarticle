@@ -15,6 +15,7 @@ defmodule BeamJS.AOT do
                      "atom",
                      "beamMap",
                      "binary",
+                     "binaryFromBase64",
                      "binaryFromString",
                      "bitstring",
                      "bsCreateBin",
@@ -176,74 +177,83 @@ defmodule BeamJS.AOT do
         )
       end)
 
-    mod_reg_stmts =
-      kept_modules
-      |> Enum.reject(fn {_mod, fns} -> fns == [] end)
-      |> Enum.map(fn {mod_atom, fns} ->
-        compile_disassembled_module(mod_atom, fns, Map.get(exports_map, mod_atom, []))
-      end)
+    Process.put(:beam_js_aot_lits, {%{}, []})
 
-    register_fn =
-      E.export_named(
-        E.fn_decl(
-          "registerAll",
-          [E.id("vm")],
-          bif_reg_stmts ++ mod_reg_stmts ++ [E.return_stmt(E.id("vm"))],
-          false
+    try do
+      mod_reg_stmts =
+        kept_modules
+        |> Enum.reject(fn {_mod, fns} -> fns == [] end)
+        |> Enum.map(fn {mod_atom, fns} ->
+          compile_disassembled_module(mod_atom, fns, Map.get(exports_map, mod_atom, []))
+        end)
+
+      {_lit_map, rev_lit_decls} = Process.get(:beam_js_aot_lits)
+      lit_decls = Enum.reverse(rev_lit_decls)
+
+      register_fn =
+        E.export_named(
+          E.fn_decl(
+            "registerAll",
+            [E.id("vm")],
+            bif_reg_stmts ++ mod_reg_stmts ++ [E.return_stmt(E.id("vm"))],
+            false
+          )
         )
-      )
 
-    entry_exports =
-      case entry do
-        {mod, fun, _arity} ->
-          [
-            E.export_named(
-              E.fn_decl(
-                "start",
-                [
-                  E.assign_pattern(E.id("vm"), E.call(E.id("createVM"), [])),
-                  E.assign_pattern(E.id("args"), E.array([]))
-                ],
-                [
-                  E.expr_stmt(E.call(E.id("registerAll"), [E.id("vm")])),
-                  E.return_stmt(
-                    E.call(
-                      E.member(E.id("vm"), "run"),
-                      [E.lit(Atom.to_string(mod)), E.lit(Atom.to_string(fun)), E.id("args")]
+      entry_exports =
+        case entry do
+          {mod, fun, _arity} ->
+            [
+              E.export_named(
+                E.fn_decl(
+                  "start",
+                  [
+                    E.assign_pattern(E.id("vm"), E.call(E.id("createVM"), [])),
+                    E.assign_pattern(E.id("args"), E.array([]))
+                  ],
+                  [
+                    E.expr_stmt(E.call(E.id("registerAll"), [E.id("vm")])),
+                    E.return_stmt(
+                      E.call(
+                        E.member(E.id("vm"), "run"),
+                        [E.lit(Atom.to_string(mod)), E.lit(Atom.to_string(fun)), E.id("args")]
+                      )
                     )
-                  )
-                ],
-                true
+                  ],
+                  true
+                )
               )
-            )
-          ]
+            ]
 
-        nil ->
-          []
-      end
+          nil ->
+            []
+        end
 
-    body_nodes = [register_fn | entry_exports]
+      body_nodes = lit_decls ++ [register_fn | entry_exports]
 
-    used_helpers =
-      body_nodes
-      |> collect_referenced_helpers()
-      |> MapSet.to_list()
+      used_helpers =
+        body_nodes
+        |> collect_referenced_helpers()
+        |> MapSet.to_list()
 
-    used_bif_names =
-      Enum.map(used_bifs, fn {mod, fun, arity} -> bif_export_name(mod, fun, arity) end)
+      used_bif_names =
+        Enum.map(used_bifs, fn {mod, fun, arity} -> bif_export_name(mod, fun, arity) end)
 
-    import_names =
-      (used_helpers ++ used_bif_names)
-      |> Enum.uniq()
-      |> Enum.sort()
+      import_names =
+        (used_helpers ++ used_bif_names)
+        |> Enum.uniq()
+        |> Enum.sort()
 
-    imports =
-      case import_names do
-        [] -> []
-        names -> [E.import_named(names, runtime_import)]
-      end
+      imports =
+        case import_names do
+          [] -> []
+          names -> [E.import_named(names, runtime_import)]
+        end
 
-    E.program(imports ++ body_nodes)
+      E.program(imports ++ body_nodes)
+    after
+      Process.delete(:beam_js_aot_lits)
+    end
   end
 
   # ---- Call-graph DCE & BIF collection ----
@@ -1622,6 +1632,7 @@ defmodule BeamJS.AOT do
 
   defp rt_id(name), do: E.id(name)
   defp rt_call(name, args), do: E.call(E.id(name), args)
+  defp pure_rt_call(name, args), do: E.pure_call(E.id(name), args)
   defp x_reg(i), do: E.index(E.id("x"), E.lit(i))
 
   defp jump_to(lbl) do
@@ -1732,8 +1743,8 @@ defmodule BeamJS.AOT do
   end
 
   defp emit_test_cond(:bs_match_string, [ctx_reg, bits, {:string, str}]) do
-    bytes = binary_to_byte_list(str)
-    rt_call("bsMatchBytes", [emit_val(ctx_reg), E.array(Enum.map(bytes, &E.lit/1)), E.lit(bits)])
+    bin_id = hoist_binary_literal(to_raw_binary(str))
+    rt_call("bsMatchBytes", [emit_val(ctx_reg), E.member(bin_id, "bytes"), E.lit(bits)])
   end
 
   defp emit_test_cond(:bs_skip_utf8, [ctx_reg, _live, _flags]) do
@@ -1770,8 +1781,8 @@ defmodule BeamJS.AOT do
     E.binary("*", E.call(E.id("Number"), [emit_val(size_reg)]), E.lit(unit))
   end
 
-  defp binary_to_byte_list(bin) when is_binary(bin), do: :binary.bin_to_list(bin)
-  defp binary_to_byte_list(list) when is_list(list), do: list
+  defp to_raw_binary(bin) when is_binary(bin), do: bin
+  defp to_raw_binary(list) when is_list(list), do: :erlang.list_to_binary(list)
 
   defp emit_bs_match_cmd({:ensure_at_least, bits, unit}, ctx, fail) do
     rem_bits = E.binary("-", E.member(ctx, "bitLength"), E.member(ctx, "bitPos"))
@@ -1835,11 +1846,11 @@ defmodule BeamJS.AOT do
   end
 
   defp emit_bs_match_cmd({:string, _live, str}, ctx, fail) do
-    bytes = binary_to_byte_list(str)
+    bin_id = hoist_binary_literal(to_raw_binary(str))
 
     [
       E.if_stmt(
-        E.unary("!", rt_call("bsMatchBytes", [ctx, E.array(Enum.map(bytes, &E.lit/1))])),
+        E.unary("!", rt_call("bsMatchBytes", [ctx, E.member(bin_id, "bytes")])),
         jump_to(fail)
       )
     ]
@@ -1860,12 +1871,12 @@ defmodule BeamJS.AOT do
   defp parse_bs_segments([]), do: []
 
   defp parse_bs_segments([{:atom, :string}, _idx, _unit, _flags, {:string, str}, _size | rest]) do
-    bytes = binary_to_byte_list(str)
+    bin_id = hoist_binary_literal(to_raw_binary(str))
 
     seg =
       E.object([
         E.prop(E.id("type"), E.lit("bytes")),
-        E.prop(E.id("value"), E.array(Enum.map(bytes, &E.lit/1)))
+        E.prop(E.id("value"), E.member(bin_id, "bytes"))
       ])
 
     [seg | parse_bs_segments(rest)]
@@ -2007,56 +2018,129 @@ defmodule BeamJS.AOT do
   defp emit_val({:fr, i}), do: E.index(E.id("fr"), E.lit(i))
   defp emit_val(nil), do: rt_id("NIL")
   defp emit_val({:integer, n}), do: E.lit(n)
-  defp emit_val({:float, f}), do: emit_float_literal(f)
-  defp emit_val({:atom, a}), do: rt_call("atom", [E.lit(Atom.to_string(a))])
-  defp emit_val({:literal, term}), do: emit_literal(term)
+  defp emit_val({:float, f}), do: hoist_float_literal(f)
+  defp emit_val({:atom, a}), do: hoist_atom_literal(a)
+  defp emit_val({:literal, term}), do: hoist_literal_term(term)
   defp emit_val(n) when is_integer(n), do: E.lit(n)
 
-  defp emit_float_literal(f) when is_float(f) do
-    # Preserve IEEE-754 negative zero (-0.0)
-    if <<f::float-64>> == <<-0.0::float-64>> do
-      rt_call("float", [E.unary("-", E.lit(0.0))])
-    else
-      rt_call("float", [E.lit(f)])
+  defp hoist_literal(key, builder_fn) do
+    case Process.get(:beam_js_aot_lits) do
+      nil ->
+        builder_fn.()
+
+      {map, _list} ->
+        case Map.get(map, key) do
+          nil ->
+            init_ast = builder_fn.()
+            {map2, list2} = Process.get(:beam_js_aot_lits)
+
+            case Map.get(map2, key) do
+              nil ->
+                id = "_L#{map_size(map2)}"
+                decl = E.var_decl("const", id, init_ast)
+                Process.put(:beam_js_aot_lits, {Map.put(map2, key, id), [decl | list2]})
+                E.id(id)
+
+              existing_id ->
+                E.id(existing_id)
+            end
+
+          existing_id ->
+            E.id(existing_id)
+        end
     end
   end
 
-  defp emit_literal(n) when is_integer(n), do: E.lit(n)
-  defp emit_literal(f) when is_float(f), do: emit_float_literal(f)
-  defp emit_literal(a) when is_atom(a), do: rt_call("atom", [E.lit(Atom.to_string(a))])
-  defp emit_literal([]), do: rt_id("NIL")
-  defp emit_literal([h | t]), do: rt_call("cons", [emit_literal(h), emit_literal(t)])
-
-  defp emit_literal(tuple) when is_tuple(tuple) do
-    rt_call("tuple", tuple |> Tuple.to_list() |> Enum.map(&emit_literal/1))
+  defp hoist_atom_literal(a) when is_atom(a) do
+    hoist_literal({:atom, a}, fn -> pure_rt_call("atom", [E.lit(Atom.to_string(a))]) end)
   end
 
-  defp emit_literal(bin) when is_binary(bin) do
-    bytes = bin |> :binary.bin_to_list() |> Enum.map(&E.lit/1)
-    rt_call("binary", [E.array(bytes)])
+  defp hoist_float_literal(f) when is_float(f) do
+    hoist_literal({:float, <<f::float-64>>}, fn -> emit_pure_float_literal(f) end)
   end
 
-  defp emit_literal(bs) when is_bitstring(bs) do
+  defp hoist_binary_literal(bin) when is_binary(bin) do
+    hoist_literal({:lit, :erlang.term_to_binary(bin, [:deterministic])}, fn ->
+      emit_pure_binary_literal(bin)
+    end)
+  end
+
+  defp hoist_literal_term(n) when is_integer(n), do: E.lit(n)
+  defp hoist_literal_term([]), do: rt_id("NIL")
+  defp hoist_literal_term(a) when is_atom(a), do: hoist_atom_literal(a)
+  defp hoist_literal_term(f) when is_float(f), do: hoist_float_literal(f)
+
+  defp hoist_literal_term(term) do
+    hoist_literal({:lit, :erlang.term_to_binary(term, [:deterministic])}, fn ->
+      emit_pure_literal(term)
+    end)
+  end
+
+  defp emit_pure_float_literal(f) when is_float(f) do
+    # Preserve IEEE-754 negative zero (-0.0)
+    if <<f::float-64>> == <<-0.0::float-64>> do
+      pure_rt_call("float", [E.unary("-", E.lit(0.0))])
+    else
+      pure_rt_call("float", [E.lit(f)])
+    end
+  end
+
+  defp emit_pure_binary_literal(<<>>), do: pure_rt_call("binary", [E.array([])])
+
+  defp emit_pure_binary_literal(bin) when is_binary(bin) do
+    cond do
+      String.valid?(bin) and String.printable?(bin) ->
+        pure_rt_call("binaryFromString", [E.lit(bin)])
+
+      byte_size(bin) > 16 ->
+        pure_rt_call("binaryFromBase64", [E.lit(Base.encode64(bin))])
+
+      true ->
+        bytes = bin |> :binary.bin_to_list() |> Enum.map(&E.lit/1)
+        pure_rt_call("binary", [E.array(bytes)])
+    end
+  end
+
+  defp emit_pure_literal(n) when is_integer(n), do: E.lit(n)
+  defp emit_pure_literal(f) when is_float(f), do: emit_pure_float_literal(f)
+  defp emit_pure_literal(a) when is_atom(a), do: pure_rt_call("atom", [E.lit(Atom.to_string(a))])
+  defp emit_pure_literal([]), do: rt_id("NIL")
+  defp emit_pure_literal([h | t]), do: pure_rt_call("cons", [emit_pure_literal(h), emit_pure_literal(t)])
+
+  defp emit_pure_literal(tuple) when is_tuple(tuple) do
+    pure_rt_call("tuple", tuple |> Tuple.to_list() |> Enum.map(&emit_pure_literal/1))
+  end
+
+  defp emit_pure_literal(bin) when is_binary(bin), do: emit_pure_binary_literal(bin)
+
+  defp emit_pure_literal(bs) when is_bitstring(bs) do
     bits = bit_size(bs)
     pad = rem(8 - rem(bits, 8), 8)
     padded = <<bs::bitstring, 0::size(pad)>>
-    bytes = padded |> :binary.bin_to_list() |> Enum.map(&E.lit/1)
-    rt_call("bitstring", [E.array(bytes), E.lit(bits)])
+
+    bytes_expr =
+      if byte_size(padded) > 16 do
+        E.member(pure_rt_call("binaryFromBase64", [E.lit(Base.encode64(padded))]), "bytes")
+      else
+        E.array(padded |> :binary.bin_to_list() |> Enum.map(&E.lit/1))
+      end
+
+    pure_rt_call("bitstring", [bytes_expr, E.lit(bits)])
   end
 
-  defp emit_literal(map) when is_map(map) do
+  defp emit_pure_literal(map) when is_map(map) do
     entries =
       map
       |> Map.to_list()
-      |> Enum.map(fn {k, v} -> E.array([emit_literal(k), emit_literal(v)]) end)
+      |> Enum.map(fn {k, v} -> E.array([emit_pure_literal(k), emit_pure_literal(v)]) end)
 
-    rt_call("beamMap", [E.array(entries)])
+    pure_rt_call("beamMap", [E.array(entries)])
   end
 
-  defp emit_literal(fun) when is_function(fun) do
+  defp emit_pure_literal(fun) when is_function(fun) do
     info = Function.info(fun)
 
-    rt_call("makeFun", [
+    pure_rt_call("makeFun", [
       E.lit(Atom.to_string(info[:module])),
       E.lit(Atom.to_string(info[:name])),
       E.lit(info[:arity]),

@@ -348,7 +348,7 @@ function decodeTerm(ctx: DecodeCtx): BeamTerm {
     case TAG_BINARY_EXT: {
       const len = readU32(ctx);
       if (ctx.offset + len > ctx.bytes.length) throw new BeamError(atom("badarg"));
-      const slice = ctx.bytes.slice(ctx.offset, ctx.offset + len);
+      const slice = ctx.bytes.subarray(ctx.offset, ctx.offset + len);
       ctx.offset += len;
       return binary(slice);
     }
@@ -358,7 +358,7 @@ function decodeTerm(ctx: DecodeCtx): BeamTerm {
       if (tailBits < 1 || tailBits > 8 || ctx.offset + len > ctx.bytes.length) {
         throw new BeamError(atom("badarg"));
       }
-      const slice = ctx.bytes.slice(ctx.offset, ctx.offset + len);
+      const slice = ctx.bytes.subarray(ctx.offset, ctx.offset + len);
       ctx.offset += len;
       const totalBits = (len - 1) * 8 + tailBits;
       return bitstring(slice, totalBits);

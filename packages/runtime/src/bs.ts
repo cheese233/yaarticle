@@ -17,7 +17,7 @@ import { BeamError } from "./vm.js";
 
 export type BsCreateSegment =
   | { type: "string"; value: string }
-  | { type: "bytes"; value: number[] }
+  | { type: "bytes"; value: Uint8Array | number[] }
   | { type: "binary"; value: BeamTerm; size?: number | "all" }
   | { type: "append"; value: BeamTerm }
   | { type: "utf8"; value: BeamTerm }

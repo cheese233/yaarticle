@@ -34,7 +34,7 @@ export const bif_beam_js_kernel_slice_binary_slice_2: BeamFn = (_vm, _p, [bin, r
   }
   const clampedLast = Math.min(last, len - 1);
   if (step === 1) {
-    return binary(bin.bytes.slice(first, clampedLast + 1));
+    return binary(bin.bytes.subarray(first, clampedLast + 1));
   }
   const out: number[] = [];
   for (let i = first; i <= clampedLast; i += step) {
@@ -61,7 +61,7 @@ export const bif_beam_js_kernel_slice_binary_slice_3: BeamFn = (
     return binary(new Uint8Array(0));
   }
   if (start >= len || reqLen === 0) return binary(new Uint8Array(0));
-  return binary(bin.bytes.slice(start, Math.min(len, start + reqLen)));
+  return binary(bin.bytes.subarray(start, Math.min(len, start + reqLen)));
 };
 
 export function createKernelSliceExtension(): BeamExtension {

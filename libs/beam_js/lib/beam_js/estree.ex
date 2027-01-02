@@ -168,6 +168,10 @@ defmodule BeamJS.ESTree do
     %{type: "CallExpression", callee: callee, arguments: args, optional: false}
   end
 
+  def pure_call(callee, args) do
+    %{type: "CallExpression", callee: callee, arguments: args, optional: false, pure: true}
+  end
+
   def new_expr(callee, args) do
     %{type: "NewExpression", callee: callee, arguments: args}
   end

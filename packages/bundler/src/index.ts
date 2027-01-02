@@ -1,7 +1,17 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { generate } from "astring";
+import { GENERATOR, generate } from "astring";
 import * as esbuild from "esbuild";
+
+const pureGenerator = {
+  ...GENERATOR,
+  CallExpression(node: any, state: any) {
+    if (node.pure) {
+      state.write("/*#__PURE__*/ ");
+    }
+    (GENERATOR as any).CallExpression(node, state);
+  }
+};
 
 export interface ESTreeProgram {
   type: "Program";
@@ -15,7 +25,9 @@ export interface ESTreeProgram {
 export function astToJs(astOrJson: ESTreeProgram | string): string {
   const ast: ESTreeProgram =
     typeof astOrJson === "string" ? JSON.parse(astOrJson) : astOrJson;
-  return generate(ast as Parameters<typeof generate>[0]);
+  return generate(ast as Parameters<typeof generate>[0], {
+    generator: pureGenerator
+  });
 }
 
 /**

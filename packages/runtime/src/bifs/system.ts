@@ -394,8 +394,8 @@ export const bif_erlang_decode_packet_3: BeamFn = (_vm, _p, [type, bin, _opts]) 
     if (idx < 0) return tuple(atom("more"), ATOM_UNDEFINED);
     return tuple(
       ATOM_OK,
-      binary(bin.bytes.slice(0, idx + 1)),
-      binary(bin.bytes.slice(idx + 1))
+      binary(bin.bytes.subarray(0, idx + 1)),
+      binary(bin.bytes.subarray(idx + 1))
     );
   }
   if (isInteger(type) && (type === 1 || type === 2 || type === 4)) {
@@ -406,8 +406,8 @@ export const bif_erlang_decode_packet_3: BeamFn = (_vm, _p, [type, bin, _opts]) 
     if (bin.bytes.length < hdr + len) return tuple(atom("more"), hdr + len);
     return tuple(
       ATOM_OK,
-      binary(bin.bytes.slice(hdr, hdr + len)),
-      binary(bin.bytes.slice(hdr + len))
+      binary(bin.bytes.subarray(hdr, hdr + len)),
+      binary(bin.bytes.subarray(hdr + len))
     );
   }
   return tuple(atom("error"), atom("badarg"));

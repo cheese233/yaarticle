@@ -222,14 +222,14 @@ export const bif_erlang_binary_part_3: BeamFn = (_vm, _p, [b, pos, len]) => {
   if (start < 0 || end < 0 || start > total || end > total || start > end) {
     throw new BeamError(atom("badarg"));
   }
-  return binary(b.bytes.slice(start, end));
+  return binary(b.bytes.subarray(start, end));
 };
 
 export const bif_erlang_split_binary_2: BeamFn = (_vm, _p, [b, pos]) => {
   if (!isBinary(b) || !isInteger(pos)) throw new BeamError(atom("badarg"));
   const p = Number(pos);
   if (p < 0 || p > b.bytes.length) throw new BeamError(atom("badarg"));
-  return tuple(binary(b.bytes.slice(0, p)), binary(b.bytes.slice(p)));
+  return tuple(binary(b.bytes.subarray(0, p)), binary(b.bytes.subarray(p)));
 };
 
 export const bif_erlang_iolist_size_1: BeamFn = (_vm, _p, [io]) => {

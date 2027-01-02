@@ -1,7 +1,17 @@
 import * as Runtime from "@beam-vm/runtime";
 import { BeamTerm, BeamVM } from "@beam-vm/runtime";
-import { generate } from "astring";
+import { GENERATOR, generate } from "astring";
 import { SimpleSourceMap } from "./sourcemap.js";
+
+const pureGenerator = {
+  ...GENERATOR,
+  CallExpression(node: any, state: any) {
+    if (node.pure) {
+      state.write("/*#__PURE__*/ ");
+    }
+    (GENERATOR as any).CallExpression(node, state);
+  }
+};
 
 export interface ESTreeProgram {
   type: "Program";
@@ -80,7 +90,8 @@ export async function loadEstreeAst(
   if (hasResolvableImports(raw)) {
     const sm = new SimpleSourceMap();
     const generated = generate(raw as Parameters<typeof generate>[0], {
-      sourceMap: sm as any
+      sourceMap: sm as any,
+      generator: pureGenerator
     });
     const code = generated + sm.toInlineComment();
     const mod = await importEsmSource(code);
@@ -161,11 +172,14 @@ export async function loadEstreeAst(
     }
   });
 
-  const code = generate({
-    type: "Program",
-    sourceType: "script",
-    body: transformedBody
-  } as Parameters<typeof generate>[0]);
+  const code = generate(
+    {
+      type: "Program",
+      sourceType: "script",
+      body: transformedBody
+    } as Parameters<typeof generate>[0],
+    { generator: pureGenerator }
+  );
 
   const factory = new Function("__beam_rt__", code) as (
     rt: typeof Runtime

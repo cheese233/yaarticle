@@ -7,6 +7,7 @@ import { buildAstWithEsbuild } from "@beam-vm/bundler";
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  binaryFromString,
   binaryToString,
   createVM,
   eqExact,
@@ -107,7 +108,7 @@ describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-vm/runtime E2E"
       eqExact(
         res,
         tuple(
-          { tag: "binary", bytes: new TextEncoder().encode("ok:740") },
+          binaryFromString("ok:740"),
           list(11, 12, 13)
         )
       )

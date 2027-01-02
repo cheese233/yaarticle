@@ -28,8 +28,8 @@ export interface BeamCons {
 export interface BeamBinary {
   readonly tag: "binary";
   readonly bytes: Uint8Array;
-  /** Total number of bits; when omitted, equals `bytes.length * 8`. */
-  readonly bitLength?: number;
+  /** Total number of bits (always present for monomorphic V8 Hidden Class). */
+  readonly bitLength: number;
 }
 
 export interface BeamMap {
@@ -58,7 +58,7 @@ export interface BeamFun {
   readonly name: string;
   readonly arity: number;
   readonly env: readonly BeamTerm[];
-  readonly external?: boolean;
+  readonly external: boolean;
 }
 
 export interface BeamJsRef {
@@ -145,34 +145,42 @@ export function listToArray(term: BeamTerm): BeamTerm[] {
 }
 
 export function bitSize(bin: BeamBinary): number {
-  return bin.bitLength ?? bin.bytes.length * 8;
+  return bin.bitLength;
 }
 
 export function binary(bytes: Uint8Array | number[]): BeamBinary {
-  return {
-    tag: "binary",
-    bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  };
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return { tag: "binary", bytes: arr, bitLength: arr.length * 8 };
 }
 
 export function bitstring(bytes: Uint8Array | number[], bitLength: number): BeamBinary {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const totalBytes = Math.ceil(bitLength / 8);
-  const trimmed = arr.length === totalBytes ? arr : arr.slice(0, totalBytes);
-  // Mask off unused trailing bits in the last byte
   const remBits = bitLength & 7;
-  if (remBits !== 0 && trimmed.length > 0) {
+  // When masking trailing bits, ALWAYS copy so we never mutate a shared ArrayBuffer
+  if (remBits !== 0 && totalBytes > 0) {
+    const copy = arr.slice(0, totalBytes);
     const mask = (0xff << (8 - remBits)) & 0xff;
-    trimmed[trimmed.length - 1] &= mask;
+    copy[copy.length - 1] &= mask;
+    return { tag: "binary", bytes: copy, bitLength };
   }
-  if (remBits === 0) {
-    return { tag: "binary", bytes: trimmed };
-  }
+  const trimmed = arr.length === totalBytes ? arr : arr.subarray(0, totalBytes);
   return { tag: "binary", bytes: trimmed, bitLength };
 }
 
 export function binaryFromString(str: string): BeamBinary {
-  return { tag: "binary", bytes: textEncoder.encode(str) };
+  const bytes = textEncoder.encode(str);
+  return { tag: "binary", bytes, bitLength: bytes.length * 8 };
+}
+
+export function binaryFromBase64(b64: string): BeamBinary {
+  const raw = atob(b64);
+  const len = raw.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = raw.charCodeAt(i);
+  }
+  return { tag: "binary", bytes, bitLength: len * 8 };
 }
 
 export function binaryToString(bin: BeamBinary): string {
@@ -335,7 +343,7 @@ export function bsReadBinary(ctx: BsMatchState, bits: number): BeamBinary | null
     const start = ctx.bitPos >> 3;
     const len = bits >> 3;
     ctx.bitPos += bits;
-    return binary(ctx.bytes.slice(start, start + len));
+    return binary(ctx.bytes.subarray(start, start + len));
   }
   const outBytes = new Uint8Array(Math.ceil(bits / 8));
   for (let i = 0; i < bits; i++) {
@@ -352,7 +360,7 @@ export function bsGetTail(ctx: BsMatchState): BeamBinary {
   const remBits = ctx.bitLength - ctx.bitPos;
   if (remBits <= 0) return binary(new Uint8Array(0));
   if ((ctx.bitPos & 7) === 0 && (remBits & 7) === 0) {
-    return binary(ctx.bytes.slice(ctx.bitPos >> 3, ctx.bitLength >> 3));
+    return binary(ctx.bytes.subarray(ctx.bitPos >> 3, ctx.bitLength >> 3));
   }
   const outBytes = new Uint8Array(Math.ceil(remBits / 8));
   for (let i = 0; i < remBits; i++) {
