@@ -1,6 +1,9 @@
 # Elixir
 /_build/
 /deps/
+libs/*/_build/
+libs/*/deps/
+libs/*/*.tar
 *.beam
 erl_crash.dump
 
@@ -10,8 +13,8 @@ dist/
 *.tsbuildinfo
 
 # Compiled frontend assets & digests
-apps/article/priv/static/assets/
-apps/article/priv/static/cache_manifest.json
+priv/static/assets/
+priv/static/cache_manifest.json
 
 # OS / Editor
 .DS_Store

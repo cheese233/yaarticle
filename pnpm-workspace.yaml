@@ -1,5 +1,5 @@
 packages:
   - "packages/*"
-  - "apps/article/assets"
+  - "assets"
 allowBuilds:
   esbuild: true

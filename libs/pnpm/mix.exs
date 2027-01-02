@@ -7,12 +7,10 @@ defmodule Pnpm.MixProject do
     [
       app: :pnpm,
       version: @version,
-      build_path: "../../_build",
-      config_path: "../../config/config.exs",
-      deps_path: "../../deps",
-      lockfile: "../../mix.lock",
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
+      description: description(),
+      package: package(),
       deps: deps()
     ]
   end
@@ -27,5 +25,17 @@ defmodule Pnpm.MixProject do
 
   defp deps do
     []
+  end
+
+  defp description do
+    "Self-contained pnpm binary installer and runner for Elixir/Phoenix projects."
+  end
+
+  defp package do
+    [
+      licenses: ["MIT"],
+      links: %{"GitHub" => "https://github.com/cheese233/yaarticle"},
+      files: ~w(lib mix.exs)
+    ]
   end
 end

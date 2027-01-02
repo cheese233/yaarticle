@@ -1,21 +1,24 @@
 # YaArticle — Full-Stack Phoenix LiveView + BeamJS Blog & CMS
 
-A Mix Umbrella + pnpm workspace monorepo powering **YaArticle**, a personal blog & interactive CMS built with **zero hand-written application JS**: all client UI logic is written in Elixir, compiled via `BeamJS` to ESTree AST, and executed inside a tree-shakeable browser BEAM VM.
+A Mix + pnpm monorepo powering **YaArticle**, a personal blog & interactive CMS built with **zero hand-written application JS**: all client UI logic is written in Elixir, compiled via `BeamJS` to ESTree AST, and executed inside a tree-shakeable browser BEAM VM.
 
 ## Architecture
 
-### Elixir Umbrella Apps (`apps/`)
+### Phoenix Application (Root)
 
-- **`apps/article`** (YaArticle Blog & CMS):
+- **`lib/` & `assets/`** (`:article`, YaArticle Blog & CMS):
   - **Hybrid LiveView + BeamJS**: Phoenix LiveView soft navigation (`BlogLive.Index`, `BlogLive.Show`, `AdminLive.Index`, `AdminLive.Editor`) combined with declarative `BeamJS.Phoenix.Component` islands (`LikeButton`, `ElixirRepl`, `ThemeToggle`, `ArticleEnhancer`).
   - **Storage & Caching**: `Article.Store` behaviour with `Article.Store.CouchDB` (Erlang `:httpc`, attachments, MVCC `_rev`) and zero-container `Article.Store.Memory` (ETS fallback) + `Article.Cache` (ETS read cache with PubSub invalidation).
   - **AST-Safe Markdown + HEEx**: `Article.Cells` + `Article.Markdown` (`EarmarkParser` + `Makeup` Elixir highlighting + TOC extraction) safely expands `<.callout>`, `<.like_button>`, and `<.elixir_repl>` while never scanning fenced code blocks.
   - **Livebook-Style WYSIWYG Editor**: `/admin` CMS with session password auth (`ADMIN_PASSWORD`, dev default `admin`), cell-based inline editing & preview, Raw Markdown toggle, and LiveView image uploads to CouchDB attachments (`/media/:slug/:filename`).
-  - **Design System**: Tokamak 4-layer materials (`mat-pastel`, `mat-frost`, `mat-well`, `mat-veil`) + Fluent Design 2 geometry + Material 3 Expressive Light/Dark & 3 accents (`violet`/`teal`/`amber`), styled with dual-stage **UnoCSS** (build-time `@unocss/cli` + runtime `@unocss/runtime` sharing `uno.shared.ts`).
+  - **Design System**: Tokamak 4-layer materials (`mat-pastel`, `mat-frost`, `mat-well`, `mat-veil`) + Fluent Design 2 geometry + Material 3 Expressive Light/Dark & 3 accents (`violet`/`teal`/`amber`), styled with dual-stage **UnoCSS** (build-time in-memory generator + runtime `@unocss/runtime` sharing `uno.shared.ts`).
   - **SEO**: Dynamic `<title>`, `<meta description>`, OpenGraph, JSON-LD `BlogPosting`, `/rss.xml`, `/sitemap.xml`, and `/robots.txt`.
-- **`apps/beam_js`**: Pure Elixir `.beam -> ESTree JS AST` AOT compiler (`BeamJS.AOT` with `try/catch`, OTP 29 bit-level binary matching, ESTree `loc` source tracking, call-graph DCE & named imports), `BeamJS.Kernel` subset, opt-in `BeamJS.JS`/`BeamJS.DOM` (including `bind_island/2`, `patch_slots/2`, `cleanup/1`), and `BeamJS.Eval.compile_string/2`.
-- **`apps/beam_js_phoenix`**: Unified `BeamJS.Phoenix.Component` (`defserver` RPC split with optional `auth: :admin` & error/stacktrace passthrough + `defclient` LiveView-style `handle_event/3` & slot diffing), `<.beam_island>` SSR component, `BeamJS.Phoenix.Channel`, and `BeamJS.Phoenix.Socket`.
-- **`apps/pnpm`**: Self-contained `pnpm` binary installer & runner modeled after `phoenixframework/esbuild` (`mix pnpm.install`, `mix pnpm <profile>`, automatic standalone binary download into `_build/`, auto `pnpm install`, and Phoenix `watchers` integration).
+
+### Standalone Elixir Libraries (`libs/`, Hex-ready)
+
+- **`libs/beam_js`**: Pure Elixir `.beam -> ESTree JS AST` AOT compiler (`BeamJS.AOT` with `try/catch`, OTP 29 bit-level binary matching, ESTree `loc` source tracking, call-graph DCE & named imports), `BeamJS.Kernel` subset, opt-in `BeamJS.JS`/`BeamJS.DOM` (including `bind_island/2`, `patch_slots/2`, `cleanup/1`), and `BeamJS.Eval.compile_string/2`.
+- **`libs/beam_js_phoenix`**: Unified `BeamJS.Phoenix.Component` (`defserver` RPC split with optional `auth: :admin` & error/stacktrace passthrough + `defclient` LiveView-style `handle_event/3` & slot diffing), `<.beam_island>` SSR component, `BeamJS.Phoenix.Channel`, and `BeamJS.Phoenix.Socket`.
+- **`libs/pnpm`**: Self-contained `pnpm` binary installer & runner modeled after `phoenixframework/esbuild` (`mix pnpm.install`, `mix pnpm <profile>`, automatic standalone binary download into `_build/`, auto `pnpm install`, and Phoenix `watchers` integration).
 
 ### JavaScript Packages (`packages/`)
 

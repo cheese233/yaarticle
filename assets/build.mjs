@@ -15,10 +15,10 @@ const isWatch = args.has("--watch");
 const isMinify = args.has("--minify") || !isWatch;
 
 const assetsDir = import.meta.dirname;
-const repoRoot = resolve(assetsDir, "../../..");
+const repoRoot = resolve(assetsDir, "..");
 const packagesDir = resolve(repoRoot, "packages");
-const elixirLibDir = resolve(assetsDir, "../lib");
-const outDir = resolve(assetsDir, "../priv/static/assets");
+const elixirLibDir = resolve(repoRoot, "lib");
+const outDir = resolve(repoRoot, "priv/static/assets");
 const tokensPath = resolve(assetsDir, "src/tokens.css");
 
 mkdirSync(outDir, { recursive: true });
@@ -169,6 +169,6 @@ if (isWatch) {
     buildCss()
   ]);
   console.log(
-    "[assets] built apps/article/priv/static/assets/{main.js,beam-js-runtime.js,app.css}"
+    "[assets] built priv/static/assets/{main.js,beam-js-runtime.js,app.css}"
   );
 }

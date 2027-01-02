@@ -1,5 +1,5 @@
-import { Socket } from "../../../../deps/phoenix/priv/static/phoenix.mjs";
-import { LiveSocket } from "../../../../deps/phoenix_live_view/priv/static/phoenix_live_view.esm.js";
+import { Socket } from "../../deps/phoenix/priv/static/phoenix.mjs";
+import { LiveSocket } from "../../deps/phoenix_live_view/priv/static/phoenix_live_view.esm.js";
 import { createBeamJSIslandHook } from "@beam-js/phoenix";
 import initUnoRuntime from "@unocss/runtime";
 import { sharedUnoConfig } from "../uno.shared.js";
