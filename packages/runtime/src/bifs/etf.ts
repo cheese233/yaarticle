@@ -31,11 +31,13 @@ import {
   tuple
 } from "../terms.js";
 import { BeamError, BeamFn } from "../vm.js";
+import { zlibCompressBytes, zlibUncompressBytes } from "../stdlib/zlib.js";
 
 // Erlang External Term Format (ETF v131) — lightweight ESNext encoder/decoder
 const ETF_VERSION = 131;
 const TAG_NEW_FLOAT_EXT = 70;
 const TAG_BIT_BINARY_EXT = 77;
+const TAG_COMPRESSED = 80;
 const TAG_SMALL_INTEGER_EXT = 97;
 const TAG_INTEGER_EXT = 98;
 const TAG_FLOAT_EXT = 99;
@@ -402,20 +404,57 @@ function decodeTerm(ctx: DecodeCtx): BeamTerm {
   }
 }
 
-function parseEncodeOpts(optsTerm: BeamTerm): { deterministic: boolean } {
+function parseEncodeOpts(optsTerm: BeamTerm): { deterministic: boolean; compressed: number | null } {
   let deterministic = false;
+  let compressed: number | null = null;
   try {
     const opts = listToArray(optsTerm);
     for (const o of opts) {
-      if (isAtom(o) && o.name === "deterministic") deterministic = true;
+      if (isAtom(o)) {
+        if (o.name === "deterministic") deterministic = true;
+        else if (o.name === "compressed") compressed = 6;
+      } else if (
+        isTuple(o) &&
+        o.elements.length === 2 &&
+        isAtom(o.elements[0]) &&
+        o.elements[0].name === "compressed" &&
+        isInteger(o.elements[1])
+      ) {
+        const lvl = Number(o.elements[1]);
+        if (lvl < 0 || lvl > 9) throw new BeamError(atom("badarg"));
+        compressed = lvl;
+      }
     }
-  } catch {
+  } catch (e) {
+    if (e instanceof BeamError) throw e;
     throw new BeamError(atom("badarg"));
   }
-  return { deterministic };
+  return { deterministic, compressed };
 }
 
-export function encodeEtf(term: BeamTerm, deterministic = false): Uint8Array {
+export function encodeEtf(
+  term: BeamTerm,
+  deterministic = false,
+  compressed: number | null = null
+): Uint8Array {
+  if (compressed !== null && compressed > 0) {
+    const payload: number[] = [];
+    encodeTerm(term, payload, deterministic);
+    const raw = new Uint8Array(payload);
+    const comp = zlibCompressBytes(raw, compressed);
+    if (comp.length + 5 < raw.length) {
+      const out = new Uint8Array(6 + comp.length);
+      out[0] = ETF_VERSION;
+      out[1] = TAG_COMPRESSED;
+      new DataView(out.buffer).setUint32(2, raw.length >>> 0, false);
+      out.set(comp, 6);
+      return out;
+    }
+    const out = new Uint8Array(1 + raw.length);
+    out[0] = ETF_VERSION;
+    out.set(raw, 1);
+    return out;
+  }
   const out: number[] = [ETF_VERSION];
   encodeTerm(term, out, deterministic);
   return new Uint8Array(out);
@@ -426,8 +465,8 @@ export const bif_erlang_term_to_binary_1: BeamFn = (_vm, _p, [term]) => {
 };
 
 export const bif_erlang_term_to_binary_2: BeamFn = (_vm, _p, [term, opts]) => {
-  const { deterministic } = parseEncodeOpts(opts);
-  return binary(encodeEtf(term, deterministic));
+  const { deterministic, compressed } = parseEncodeOpts(opts);
+  return binary(encodeEtf(term, deterministic, compressed));
 };
 
 export const bif_erlang_term_to_iovec_1: BeamFn = (_vm, _p, [term]) => {
@@ -435,8 +474,8 @@ export const bif_erlang_term_to_iovec_1: BeamFn = (_vm, _p, [term]) => {
 };
 
 export const bif_erlang_term_to_iovec_2: BeamFn = (_vm, _p, [term, opts]) => {
-  const { deterministic } = parseEncodeOpts(opts);
-  return list(binary(encodeEtf(term, deterministic)));
+  const { deterministic, compressed } = parseEncodeOpts(opts);
+  return list(binary(encodeEtf(term, deterministic, compressed)));
 };
 
 export const bif_erlang_external_size_1: BeamFn = (_vm, _p, [term]) => {
@@ -444,8 +483,8 @@ export const bif_erlang_external_size_1: BeamFn = (_vm, _p, [term]) => {
 };
 
 export const bif_erlang_external_size_2: BeamFn = (_vm, _p, [term, opts]) => {
-  const { deterministic } = parseEncodeOpts(opts);
-  return encodeEtf(term, deterministic).length;
+  const { deterministic, compressed } = parseEncodeOpts(opts);
+  return encodeEtf(term, deterministic, compressed).length;
 };
 
 export const bif_erlang_binary_to_term_1: BeamFn = (_vm, _p, [bin]) => {
@@ -468,6 +507,33 @@ export const bif_erlang_binary_to_term_2: BeamFn = (_vm, _p, [bin, optsTerm]) =>
   } catch (e) {
     if (e instanceof BeamError) throw e;
     throw new BeamError(atom("badarg"));
+  }
+
+  // Handle compressed ETF (tag 80: <<131, 80, uncompressed_size::32, zlib_payload::binary>>)
+  if (bin.bytes[1] === TAG_COMPRESSED) {
+    if (bin.bytes.length < 7) throw new BeamError(atom("badarg"));
+    const expectedLen = new DataView(
+      bin.bytes.buffer,
+      bin.bytes.byteOffset + 2,
+      4
+    ).getUint32(0, false);
+    let inflated: Uint8Array;
+    try {
+      inflated = zlibUncompressBytes(bin.bytes.subarray(6));
+    } catch {
+      throw new BeamError(atom("badarg"));
+    }
+    if (inflated.length !== expectedLen) {
+      throw new BeamError(atom("badarg"));
+    }
+    const innerCtx: DecodeCtx = {
+      bytes: inflated,
+      dv: new DataView(inflated.buffer, inflated.byteOffset, inflated.byteLength),
+      offset: 0,
+      safe
+    };
+    const decoded = decodeTerm(innerCtx);
+    return used ? tuple(decoded, bin.bytes.length) : decoded;
   }
 
   const ctx: DecodeCtx = {

@@ -553,14 +553,7 @@ export const bif_string_find_2: BeamFn = (_vm, _p, [subject, pattern]) => {
   return binaryFromString(s.slice(idx));
 };
 
-// ---- :math BIF exports (used by Kernel **/2 etc.) ----
-
-export const bif_math_pow_2: BeamFn = (_vm, _p, [base, exp]) => {
-  if (!isNumber(base) || !isNumber(exp)) throw new BeamError(atom("badarith"));
-  const res = Math.pow(toNumber(base), toNumber(exp));
-  if (!Number.isFinite(res)) throw new BeamError(atom("badarith"));
-  return float(res);
-};
+// ---- :math BIF exports moved to ../stdlib/math.ts ----
 
 // ---- :unicode BIF exports ----
 
