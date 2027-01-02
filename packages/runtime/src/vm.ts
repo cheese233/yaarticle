@@ -10,12 +10,19 @@ import {
   tuple
 } from "./terms.js";
 
+export type DirectBeamFn = (
+  vm: BeamVM,
+  proc: BeamProcess,
+  ...args: BeamTerm[]
+) => Promise<BeamTerm | TailCall> | BeamTerm | TailCall;
+
 export interface TailCall {
   readonly __tailCall: true;
   readonly module: string;
   readonly fn: string;
   readonly arity: number;
   readonly args: BeamTerm[];
+  readonly directFn: DirectBeamFn | null;
 }
 
 export type BeamFn = (
@@ -33,9 +40,10 @@ export function tailCall(
   module: string,
   fn: string,
   arity: number,
-  args: BeamTerm[]
+  args: BeamTerm[],
+  directFn: DirectBeamFn | null = null
 ): TailCall {
-  return { __tailCall: true, module, fn, arity, args };
+  return { __tailCall: true, module, fn, arity, args, directFn };
 }
 
 export function isTailCall(val: unknown): val is TailCall {
@@ -44,6 +52,71 @@ export function isTailCall(val: unknown): val is TailCall {
     val !== null &&
     (val as TailCall).__tailCall === true
   );
+}
+
+function invokeDirect(
+  fn: DirectBeamFn,
+  vm: BeamVM,
+  proc: BeamProcess,
+  args: BeamTerm[]
+): Promise<BeamTerm | TailCall> | BeamTerm | TailCall {
+  switch (args.length) {
+    case 0:
+      return fn(vm, proc);
+    case 1:
+      return fn(vm, proc, args[0]);
+    case 2:
+      return fn(vm, proc, args[0], args[1]);
+    case 3:
+      return fn(vm, proc, args[0], args[1], args[2]);
+    case 4:
+      return fn(vm, proc, args[0], args[1], args[2], args[3]);
+    case 5:
+      return fn(vm, proc, args[0], args[1], args[2], args[3], args[4]);
+    case 6:
+      return fn(vm, proc, args[0], args[1], args[2], args[3], args[4], args[5]);
+    default:
+      return fn(vm, proc, ...args);
+  }
+}
+
+export function runSync(
+  vm: BeamVM,
+  proc: BeamProcess,
+  res: BeamTerm | TailCall
+): BeamTerm {
+  let cur: BeamTerm | TailCall = res;
+  while (isTailCall(cur)) {
+    const fn = cur.directFn;
+    if (fn !== null && fn !== undefined) {
+      cur = invokeDirect(fn, vm, proc, cur.args) as BeamTerm | TailCall;
+    } else {
+      cur = vm.invokeSync(proc, cur.module, cur.fn, cur.arity, cur.args);
+    }
+  }
+  return cur;
+}
+
+export async function runAsync(
+  vm: BeamVM,
+  proc: BeamProcess,
+  res: Promise<BeamTerm | TailCall> | BeamTerm | TailCall
+): Promise<BeamTerm> {
+  let cur = res instanceof Promise ? await res : res;
+  while (isTailCall(cur)) {
+    if (--proc.reductions <= 0 || proc.suspended) {
+      await vm.scheduler.maybeYield(proc);
+    }
+    const fn = cur.directFn;
+    let next: Promise<BeamTerm | TailCall> | BeamTerm | TailCall;
+    if (fn !== null && fn !== undefined) {
+      next = invokeDirect(fn, vm, proc, cur.args);
+    } else {
+      next = vm.invokeOne(proc, cur.module, cur.fn, cur.arity, cur.args);
+    }
+    cur = next instanceof Promise ? await next : next;
+  }
+  return cur;
 }
 
 export type BeamErrorKind = "error" | "throw" | "exit";
@@ -245,6 +318,26 @@ export class BeamVM {
     return fn;
   }
 
+  invokeOne(
+    proc: BeamProcess,
+    moduleName: string,
+    fnName: string,
+    arity: number,
+    args: BeamTerm[]
+  ): Promise<BeamTerm | TailCall> | BeamTerm | TailCall {
+    return this.lookup(moduleName, fnName, arity)(this, proc, args);
+  }
+
+  invokeSync(
+    proc: BeamProcess,
+    moduleName: string,
+    fnName: string,
+    arity: number,
+    args: BeamTerm[]
+  ): BeamTerm | TailCall {
+    return this.lookup(moduleName, fnName, arity)(this, proc, args) as BeamTerm | TailCall;
+  }
+
   async call(
     proc: BeamProcess,
     moduleName: string,
@@ -256,16 +349,28 @@ export class BeamVM {
     let curFn = fnName;
     let curArity = arity;
     let curArgs = args;
+    let directFn: DirectBeamFn | null | undefined = null;
 
     while (true) {
-      await this.scheduler.maybeYield(proc);
-      const impl = this.lookup(curMod, curFn, curArity);
-      const res = await impl(this, proc, curArgs);
+      if (--proc.reductions <= 0 || proc.suspended) {
+        await this.scheduler.maybeYield(proc);
+      }
+      let res: Promise<BeamTerm | TailCall> | BeamTerm | TailCall;
+      if (directFn) {
+        res = invokeDirect(directFn, this, proc, curArgs);
+      } else {
+        const impl = this.lookup(curMod, curFn, curArity);
+        res = impl(this, proc, curArgs);
+      }
+      if (res instanceof Promise) {
+        res = await res;
+      }
       if (isTailCall(res)) {
         curMod = res.module;
         curFn = res.fn;
         curArity = res.arity;
         curArgs = res.args;
+        directFn = res.directFn;
         continue;
       }
       return res;

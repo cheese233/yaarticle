@@ -58,6 +58,8 @@ defmodule BeamJS.AOT do
                      "mapGet",
                      "mapHasKey",
                      "mapPut",
+                     "runAsync",
+                     "runSync",
                      "tailCall",
                      "toNumber",
                      "tuple"
@@ -114,6 +116,31 @@ defmodule BeamJS.AOT do
   }
 
   @inline_float_bifs [:fadd, :fsub, :fmul, :fdiv, :fnegate]
+
+  @async_bif_modules MapSet.new([
+                       :beam_js_ffi,
+                       :beam_js_kernel_access,
+                       Access,
+                       Enum
+                     ])
+
+  @async_bifs MapSet.new([
+                {:erlang, :apply, 2},
+                {:erlang, :apply, 3},
+                {:erlang, :delay_trap, 2},
+                {:erlang, :yield, 0},
+                {:erlang, :hibernate, 0},
+                {:erlang, :hibernate, 3},
+                {:lists, :map, 2},
+                {:lists, :filter, 2},
+                {:lists, :foldl, 3},
+                {:lists, :foldr, 3},
+                {:beam_js_kernel_struct, :struct, 2},
+                {:beam_js_kernel_struct, :struct_bang, 2},
+                {:beam_js_kernel_exception, :build, 2},
+                {Exception, :message, 1},
+                {:elixir_erl_pass, :no_parens_remote, 2}
+              ])
 
   @doc """
   Compiles a list of `{module_atom, beam_binary}` tuples into a tree-shakeable
@@ -182,6 +209,16 @@ defmodule BeamJS.AOT do
     try do
       non_empty_modules = Enum.reject(kept_modules, fn {_mod, fns} -> fns == [] end)
       fn_name_map = build_fn_name_map(non_empty_modules)
+      async_set = compute_async_set(non_empty_modules, fn_name_map)
+      leaf_sync_set = compute_leaf_sync_set(non_empty_modules, async_set)
+      may_tail_call_set = compute_may_tail_call_set(non_empty_modules, leaf_sync_set)
+
+      compile_env = %{
+        fn_name_map: fn_name_map,
+        async_set: async_set,
+        leaf_sync_set: leaf_sync_set,
+        may_tail_call_set: may_tail_call_set
+      }
 
       {top_fn_decls_nested, mod_reg_stmts} =
         non_empty_modules
@@ -190,7 +227,7 @@ defmodule BeamJS.AOT do
             mod_atom,
             fns,
             Map.get(exports_map, mod_atom, []),
-            fn_name_map
+            compile_env
           )
         end)
         |> Enum.unzip()
@@ -533,7 +570,199 @@ defmodule BeamJS.AOT do
     end
   end
 
-  defp compile_disassembled_module(mod_atom, functions, export_keys, fn_name_map) do
+  # ---- Call-graph async coloring & leaf/tail-call analysis ----
+
+  defp async_bif?({mod, _fun, _arity} = mfa) do
+    MapSet.member?(@async_bif_modules, mod) or MapSet.member?(@async_bifs, mfa)
+  end
+
+  defp resolve_ext_mod(Kernel), do: BeamJS.Kernel
+  defp resolve_ext_mod(mod), do: mod
+
+  defp compute_async_set(modules, fn_name_map) do
+    {seeds, rev_edges} =
+      for {mod, fns} <- modules,
+          {:function, fun, arity, _entry, insns} <- fns,
+          reduce: {MapSet.new(), %{}} do
+        {seed_acc, edge_acc} ->
+          caller = {mod, fun, arity}
+
+          Enum.reduce(insns, {seed_acc, edge_acc}, fn insn, {s_acc, e_acc} ->
+            case classify_insn_async(insn, fn_name_map) do
+              :async ->
+                {MapSet.put(s_acc, caller), e_acc}
+
+              {:callee, target} ->
+                {s_acc, Map.update(e_acc, target, [caller], &[caller | &1])}
+
+              :sync ->
+                {s_acc, e_acc}
+            end
+          end)
+      end
+
+    propagate_async(MapSet.to_list(seeds), rev_edges, seeds)
+  end
+
+  defp classify_insn_async({:wait, _}, _fn_name_map), do: :async
+  defp classify_insn_async({:wait_timeout, _, _}, _fn_name_map), do: :async
+  defp classify_insn_async({:call_fun, _}, _fn_name_map), do: :async
+  defp classify_insn_async({:call_fun2, _, _, _}, _fn_name_map), do: :async
+  defp classify_insn_async({:apply, _}, _fn_name_map), do: :async
+  defp classify_insn_async({:apply_last, _, _}, _fn_name_map), do: :async
+
+  defp classify_insn_async({:bif, name, _, args, _}, _fn_name_map)
+       when name not in @inline_float_bifs do
+    if async_bif?({:erlang, name, length(args)}), do: :async, else: :sync
+  end
+
+  defp classify_insn_async({:gc_bif, name, _, _, args, _}, _fn_name_map)
+       when name not in @inline_float_bifs do
+    if async_bif?({:erlang, name, length(args)}), do: :async, else: :sync
+  end
+
+  defp classify_insn_async({op, arity, {t_mod, t_fun, _}}, fn_name_map)
+       when op in [:call, :call_only] do
+    target = {t_mod, t_fun, arity}
+    if Map.has_key?(fn_name_map, target), do: {:callee, target}, else: :async
+  end
+
+  defp classify_insn_async({:call_last, arity, {t_mod, t_fun, _}, _}, fn_name_map) do
+    target = {t_mod, t_fun, arity}
+    if Map.has_key?(fn_name_map, target), do: {:callee, target}, else: :async
+  end
+
+  defp classify_insn_async({op, arity, {:extfunc, mod, fun, _}}, fn_name_map)
+       when op in [:call_ext, :call_ext_only] do
+    classify_ext_async(mod, fun, arity, fn_name_map)
+  end
+
+  defp classify_insn_async({:call_ext_last, arity, {:extfunc, mod, fun, _}, _}, fn_name_map) do
+    classify_ext_async(mod, fun, arity, fn_name_map)
+  end
+
+  defp classify_insn_async(_, _fn_name_map), do: :sync
+
+  defp classify_ext_async(mod, fun, arity, fn_name_map) do
+    resolved = resolve_ext_mod(mod)
+    target = {resolved, fun, arity}
+
+    cond do
+      MapSet.member?(@bif_modules, resolved) ->
+        if async_bif?(target), do: :async, else: :sync
+
+      Map.has_key?(fn_name_map, target) ->
+        {:callee, target}
+
+      true ->
+        :async
+    end
+  end
+
+  defp propagate_async([], _rev_edges, visited), do: visited
+
+  defp propagate_async([mfa | rest], rev_edges, visited) do
+    callers = Map.get(rev_edges, mfa, [])
+
+    {new_visited, new_queue} =
+      Enum.reduce(callers, {visited, rest}, fn caller, {v, q} ->
+        if MapSet.member?(v, caller) do
+          {v, q}
+        else
+          {MapSet.put(v, caller), [caller | q]}
+        end
+      end)
+
+    propagate_async(new_queue, rev_edges, new_visited)
+  end
+
+  defp compute_leaf_sync_set(modules, async_set) do
+    for {mod, fns} <- modules,
+        {:function, fun, arity, _entry, insns} <- fns,
+        mfa = {mod, fun, arity},
+        not MapSet.member?(async_set, mfa),
+        leaf_sync_insns?(insns, mfa),
+        into: MapSet.new() do
+      mfa
+    end
+  end
+
+  defp leaf_sync_insns?(insns, cur_mfa) do
+    Enum.all?(insns, fn
+      {:call, _, _} ->
+        false
+
+      {:call_only, arity, {t_mod, t_fun, _}} ->
+        {t_mod, t_fun, arity} == cur_mfa
+
+      {:call_last, arity, {t_mod, t_fun, _}, _} ->
+        {t_mod, t_fun, arity} == cur_mfa
+
+      {:call_ext, _, {:extfunc, mod, _, _}} ->
+        MapSet.member?(@bif_modules, resolve_ext_mod(mod))
+
+      {:call_ext_only, _, {:extfunc, mod, _, _}} ->
+        MapSet.member?(@bif_modules, resolve_ext_mod(mod))
+
+      {:call_ext_last, _, {:extfunc, mod, _, _}, _} ->
+        MapSet.member?(@bif_modules, resolve_ext_mod(mod))
+
+      {:call_fun, _} ->
+        false
+
+      {:call_fun2, _, _, _} ->
+        false
+
+      {:apply, _} ->
+        false
+
+      {:apply_last, _, _} ->
+        false
+
+      _ ->
+        true
+    end)
+  end
+
+  defp compute_may_tail_call_set(modules, leaf_sync_set) do
+    for {mod, fns} <- modules,
+        {:function, fun, arity, _entry, insns} <- fns,
+        mfa = {mod, fun, arity},
+        emits_tail_call?(insns, mfa, leaf_sync_set),
+        into: MapSet.new() do
+      mfa
+    end
+  end
+
+  defp emits_tail_call?(insns, cur_mfa, leaf_sync_set) do
+    Enum.any?(insns, fn
+      {:apply_last, _, _} ->
+        true
+
+      {:call_only, arity, {t_mod, t_fun, _}} ->
+        target = {t_mod, t_fun, arity}
+        target != cur_mfa and not MapSet.member?(leaf_sync_set, target)
+
+      {:call_last, arity, {t_mod, t_fun, _}, _} ->
+        target = {t_mod, t_fun, arity}
+        target != cur_mfa and not MapSet.member?(leaf_sync_set, target)
+
+      {:call_ext_only, arity, {:extfunc, mod, fun, _}} ->
+        resolved = resolve_ext_mod(mod)
+        not MapSet.member?(@bif_modules, resolved) and
+          not MapSet.member?(leaf_sync_set, {resolved, fun, arity})
+
+      {:call_ext_last, arity, {:extfunc, mod, fun, _}, _} ->
+        resolved = resolve_ext_mod(mod)
+        not MapSet.member?(@bif_modules, resolved) and
+          not MapSet.member?(leaf_sync_set, {resolved, fun, arity})
+
+      _ ->
+        false
+    end)
+  end
+
+  defp compile_disassembled_module(mod_atom, functions, export_keys, compile_env) do
     mod_name = Atom.to_string(mod_atom)
 
     kept_keys =
@@ -546,8 +775,8 @@ defmodule BeamJS.AOT do
     {fn_decls, fn_props} =
       functions
       |> Enum.map(fn {:function, name, arity, entry_label, insns} ->
-        js_name = Map.fetch!(fn_name_map, {mod_atom, name, arity})
-        decl = compile_function_decl(js_name, mod_atom, name, arity, entry_label, insns)
+        js_name = Map.fetch!(compile_env.fn_name_map, {mod_atom, name, arity})
+        decl = compile_function_decl(js_name, mod_atom, name, arity, entry_label, insns, compile_env)
         prop = compile_module_adapter_prop(Atom.to_string(name), arity, js_name)
         {decl, prop}
       end)
@@ -585,12 +814,13 @@ defmodule BeamJS.AOT do
     E.prop(E.lit(key), adapter)
   end
 
-  defp compile_function_decl(js_name, mod_atom, fun_atom, arity, entry_label, insns) do
+  defp compile_function_decl(js_name, mod_atom, fun_atom, arity, entry_label, insns, compile_env) do
     mod_name = Atom.to_string(mod_atom)
     fun_name = Atom.to_string(fun_atom)
     blocks = split_into_label_blocks(insns)
     has_try = has_try_insns?(insns)
     {max_x, max_y, max_fr} = scan_max_regs(insns, arity, has_try)
+    is_async = MapSet.member?(compile_env.async_set, {mod_atom, fun_atom, arity})
 
     ctx = %{
       mod_atom: mod_atom,
@@ -599,7 +829,12 @@ defmodule BeamJS.AOT do
       fun_name: fun_name,
       arity: arity,
       entry_label: entry_label,
-      max_y: max_y
+      max_y: max_y,
+      is_async: is_async,
+      fn_name_map: compile_env.fn_name_map,
+      async_set: compile_env.async_set,
+      leaf_sync_set: compile_env.leaf_sync_set,
+      may_tail_call_set: compile_env.may_tail_call_set
     }
 
     cases =
@@ -729,7 +964,7 @@ defmodule BeamJS.AOT do
         ) ++
         [E.while_stmt(E.lit(true), loop_body)]
 
-    E.fn_decl(js_name, params, fn_stmts, true)
+    E.fn_decl(js_name, params, fn_stmts, is_async)
   end
 
   defp scan_max_regs(insns, arity, has_try) do
@@ -836,23 +1071,78 @@ defmodule BeamJS.AOT do
 
   defp emit_insn(
          {:call_only, arity, {t_mod, t_fun, arity}},
-         %{mod_atom: t_mod, fun_atom: t_fun, arity: arity, entry_label: entry_label}
+         %{mod_atom: t_mod, fun_atom: t_fun, arity: arity, entry_label: entry_label, is_async: is_async}
        ) do
-    emit_self_tail_call(entry_label)
+    emit_self_tail_call(entry_label, is_async)
   end
 
   defp emit_insn(
          {:call_last, arity, {t_mod, t_fun, arity}, _dealloc},
-         %{mod_atom: t_mod, fun_atom: t_fun, arity: arity, entry_label: entry_label}
+         %{mod_atom: t_mod, fun_atom: t_fun, arity: arity, entry_label: entry_label, is_async: is_async}
        ) do
-    emit_self_tail_call(entry_label)
+    emit_self_tail_call(entry_label, is_async)
+  end
+
+  defp emit_insn({:call, arity, {t_mod, t_fun, _}}, ctx) do
+    [emit_direct_or_vm_call(t_mod, t_fun, arity, ctx)]
+  end
+
+  defp emit_insn({:call_only, arity, {t_mod, t_fun, _}}, ctx) do
+    [emit_direct_or_vm_tail_call(t_mod, t_fun, arity, ctx)]
+  end
+
+  defp emit_insn({:call_last, arity, {t_mod, t_fun, _}, _dealloc}, ctx) do
+    [emit_direct_or_vm_tail_call(t_mod, t_fun, arity, ctx)]
+  end
+
+  defp emit_insn({:call_ext, arity, {:extfunc, mod, fun, _}}, ctx) do
+    [emit_ext_call(mod, fun, arity, ctx)]
+  end
+
+  defp emit_insn({:call_ext_only, arity, {:extfunc, mod, fun, _}}, ctx) do
+    [emit_ext_tail_call(mod, fun, arity, ctx)]
+  end
+
+  defp emit_insn({:call_ext_last, arity, {:extfunc, mod, fun, _}, _dealloc}, ctx) do
+    [emit_ext_tail_call(mod, fun, arity, ctx)]
+  end
+
+  defp emit_insn(:send, _ctx) do
+    [
+      E.expr_stmt(
+        E.assign(
+          x_reg(0),
+          E.call(E.id("bif_erlang_send_2"), [E.id("vm"), E.id("proc"), E.array([x_reg(0), x_reg(1)])])
+        )
+      )
+    ]
+  end
+
+  defp emit_insn({:bif, name, :nofail, args, dst}, _ctx) when name not in @inline_float_bifs do
+    emit_direct_bif(name, 0, args, dst)
+  end
+
+  defp emit_insn({:bif, name, {:f, fail}, args, dst}, _ctx) when name not in @inline_float_bifs do
+    emit_direct_bif(name, fail, args, dst)
+  end
+
+  defp emit_insn({:gc_bif, name, :nofail, _live, args, dst}, _ctx) when name not in @inline_float_bifs do
+    emit_direct_bif(name, 0, args, dst)
+  end
+
+  defp emit_insn({:gc_bif, name, {:f, fail}, _live, args, dst}, _ctx) when name not in @inline_float_bifs do
+    emit_direct_bif(name, fail, args, dst)
   end
 
   defp emit_insn(insn, ctx) do
     emit_insn(insn, ctx.mod_name, ctx.fun_name, ctx.arity)
   end
 
-  defp emit_self_tail_call(entry_label) do
+  defp emit_self_tail_call(entry_label, false) do
+    jump_to(entry_label)
+  end
+
+  defp emit_self_tail_call(entry_label, true) do
     cond_expr =
       E.logical(
         "||",
@@ -870,6 +1160,125 @@ defmodule BeamJS.AOT do
       ])
       | jump_to(entry_label)
     ]
+  end
+
+  defp direct_call_args(arity) do
+    regs = if arity > 0, do: Enum.map(0..(arity - 1)//1, &x_reg/1), else: []
+    [E.id("vm"), E.id("proc") | regs]
+  end
+
+  defp emit_direct_or_vm_call(mod, fun, arity, ctx, lookup_mod \\ nil) do
+    target = {lookup_mod || mod, fun, arity}
+
+    case Map.get(ctx.fn_name_map, target) do
+      nil ->
+        vm_call_into_x0(Atom.to_string(mod), Atom.to_string(fun), arity)
+
+      js_name ->
+        raw_call = E.call(E.id(js_name), direct_call_args(arity))
+        target_async = MapSet.member?(ctx.async_set, target)
+        target_may_tc = MapSet.member?(ctx.may_tail_call_set, target)
+
+        expr =
+          cond do
+            target_async and target_may_tc ->
+              E.await_expr(rt_call("runAsync", [E.id("vm"), E.id("proc"), raw_call]))
+
+            target_async ->
+              E.await_expr(raw_call)
+
+            target_may_tc ->
+              rt_call("runSync", [E.id("vm"), E.id("proc"), raw_call])
+
+            true ->
+              raw_call
+          end
+
+        E.expr_stmt(E.assign(x_reg(0), expr))
+    end
+  end
+
+  defp emit_direct_or_vm_tail_call(mod, fun, arity, ctx, lookup_mod \\ nil) do
+    resolved = lookup_mod || mod
+    target = {resolved, fun, arity}
+
+    case Map.get(ctx.fn_name_map, target) do
+      nil ->
+        vm_tail_call(Atom.to_string(mod), Atom.to_string(fun), arity)
+
+      js_name ->
+        if MapSet.member?(ctx.leaf_sync_set, target) do
+          E.return_stmt(E.call(E.id(js_name), direct_call_args(arity)))
+        else
+          E.return_stmt(
+            rt_call("tailCall", [
+              E.lit(Atom.to_string(resolved)),
+              E.lit(Atom.to_string(fun)),
+              E.lit(arity),
+              emit_x_args(arity),
+              E.id(js_name)
+            ])
+          )
+        end
+    end
+  end
+
+  defp emit_ext_call(mod, fun, arity, ctx) do
+    resolved = resolve_ext_mod(mod)
+
+    if MapSet.member?(@bif_modules, resolved) do
+      bif_name = bif_export_name(resolved, fun, arity)
+      raw_call = E.call(E.id(bif_name), [E.id("vm"), E.id("proc"), emit_x_args(arity)])
+
+      expr =
+        if async_bif?({resolved, fun, arity}) do
+          E.await_expr(rt_call("runAsync", [E.id("vm"), E.id("proc"), raw_call]))
+        else
+          raw_call
+        end
+
+      E.expr_stmt(E.assign(x_reg(0), expr))
+    else
+      emit_direct_or_vm_call(mod, fun, arity, ctx, resolved)
+    end
+  end
+
+  defp emit_ext_tail_call(mod, fun, arity, ctx) do
+    resolved = resolve_ext_mod(mod)
+
+    if MapSet.member?(@bif_modules, resolved) do
+      bif_name = bif_export_name(resolved, fun, arity)
+      raw_call = E.call(E.id(bif_name), [E.id("vm"), E.id("proc"), emit_x_args(arity)])
+
+      if async_bif?({resolved, fun, arity}) do
+        E.return_stmt(E.await_expr(rt_call("runAsync", [E.id("vm"), E.id("proc"), raw_call])))
+      else
+        E.return_stmt(raw_call)
+      end
+    else
+      emit_direct_or_vm_tail_call(mod, fun, arity, ctx, resolved)
+    end
+  end
+
+  defp emit_direct_bif(bif_name, fail, args, dst) do
+    arity = length(args)
+    export_name = bif_export_name(:erlang, bif_name, arity)
+    raw_call = E.call(E.id(export_name), [E.id("vm"), E.id("proc"), E.array(Enum.map(args, &emit_val/1))])
+
+    call_expr =
+      if async_bif?({:erlang, bif_name, arity}) do
+        E.await_expr(rt_call("runAsync", [E.id("vm"), E.id("proc"), raw_call]))
+      else
+        raw_call
+      end
+
+    assign_stmt = E.expr_stmt(E.assign(emit_dst(dst), call_expr))
+
+    if fail == 0 do
+      [assign_stmt]
+    else
+      [E.try_stmt([assign_stmt], jump_to(fail))]
+    end
   end
 
   defp emit_insn({:test_heap, _, _}, _, _, _), do: []
@@ -985,30 +1394,6 @@ defmodule BeamJS.AOT do
 
   # ---- Calls ----
 
-  defp emit_insn({:call, arity, {mod, fun, _}}, _, _, _) do
-    [vm_call_into_x0(Atom.to_string(mod), Atom.to_string(fun), arity)]
-  end
-
-  defp emit_insn({:call_only, arity, {mod, fun, _}}, _, _, _) do
-    [vm_tail_call(Atom.to_string(mod), Atom.to_string(fun), arity)]
-  end
-
-  defp emit_insn({:call_last, arity, {mod, fun, _}, _dealloc}, _, _, _) do
-    [vm_tail_call(Atom.to_string(mod), Atom.to_string(fun), arity)]
-  end
-
-  defp emit_insn({:call_ext, arity, {:extfunc, mod, fun, _}}, _, _, _) do
-    [vm_call_into_x0(Atom.to_string(mod), Atom.to_string(fun), arity)]
-  end
-
-  defp emit_insn({:call_ext_only, arity, {:extfunc, mod, fun, _}}, _, _, _) do
-    [vm_tail_call(Atom.to_string(mod), Atom.to_string(fun), arity)]
-  end
-
-  defp emit_insn({:call_ext_last, arity, {:extfunc, mod, fun, _}, _dealloc}, _, _, _) do
-    [vm_tail_call(Atom.to_string(mod), Atom.to_string(fun), arity)]
-  end
-
   defp emit_insn({:call_fun, arity}, _, _, _) do
     [
       E.block([
@@ -1113,43 +1498,6 @@ defmodule BeamJS.AOT do
         ])
       )
     ]
-  end
-
-  defp emit_insn(:send, _, _, _) do
-    [
-      E.expr_stmt(
-        E.assign(
-          x_reg(0),
-          E.await_expr(
-            E.call(E.member(E.id("vm"), "call"), [
-              E.id("proc"),
-              E.lit("erlang"),
-              E.lit("send"),
-              E.lit(2),
-              E.array([x_reg(0), x_reg(1)])
-            ])
-          )
-        )
-      )
-    ]
-  end
-
-  # ---- BIFs ----
-
-  defp emit_insn({:bif, bif_name, :nofail, args, dst}, _, _, _) do
-    emit_bif(bif_name, 0, args, dst)
-  end
-
-  defp emit_insn({:bif, bif_name, {:f, fail}, args, dst}, _, _, _) do
-    emit_bif(bif_name, fail, args, dst)
-  end
-
-  defp emit_insn({:gc_bif, bif_name, :nofail, _live, args, dst}, _, _, _) do
-    emit_bif(bif_name, 0, args, dst)
-  end
-
-  defp emit_insn({:gc_bif, bif_name, {:f, fail}, _live, args, dst}, _, _, _) do
-    emit_bif(bif_name, fail, args, dst)
   end
 
   # ---- Binary pattern matching test instructions (5- and 6-tuple forms) ----
@@ -1838,29 +2186,6 @@ defmodule BeamJS.AOT do
 
   defp vm_tail_call(mod, fun, arity) do
     E.return_stmt(rt_call("tailCall", [E.lit(mod), E.lit(fun), E.lit(arity), emit_x_args(arity)]))
-  end
-
-  defp emit_bif(bif_name, fail, args, dst) do
-    arity = length(args)
-
-    call_expr =
-      E.await_expr(
-        E.call(E.member(E.id("vm"), "call"), [
-          E.id("proc"),
-          E.lit("erlang"),
-          E.lit(Atom.to_string(bif_name)),
-          E.lit(arity),
-          E.array(Enum.map(args, &emit_val/1))
-        ])
-      )
-
-    assign_stmt = E.expr_stmt(E.assign(emit_dst(dst), call_expr))
-
-    if fail == 0 do
-      [assign_stmt]
-    else
-      [E.try_stmt([assign_stmt], jump_to(fail))]
-    end
   end
 
   defp emit_test_cond(:is_eq_exact, [a, b]), do: rt_call("eqExact", [emit_val(a), emit_val(b)])
