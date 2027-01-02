@@ -180,12 +180,22 @@ defmodule BeamJS.AOT do
     Process.put(:beam_js_aot_lits, {%{}, []})
 
     try do
-      mod_reg_stmts =
-        kept_modules
-        |> Enum.reject(fn {_mod, fns} -> fns == [] end)
+      non_empty_modules = Enum.reject(kept_modules, fn {_mod, fns} -> fns == [] end)
+      fn_name_map = build_fn_name_map(non_empty_modules)
+
+      {top_fn_decls_nested, mod_reg_stmts} =
+        non_empty_modules
         |> Enum.map(fn {mod_atom, fns} ->
-          compile_disassembled_module(mod_atom, fns, Map.get(exports_map, mod_atom, []))
+          compile_disassembled_module(
+            mod_atom,
+            fns,
+            Map.get(exports_map, mod_atom, []),
+            fn_name_map
+          )
         end)
+        |> Enum.unzip()
+
+      top_fn_decls = List.flatten(top_fn_decls_nested)
 
       {_lit_map, rev_lit_decls} = Process.get(:beam_js_aot_lits)
       lit_decls = Enum.reverse(rev_lit_decls)
@@ -229,7 +239,7 @@ defmodule BeamJS.AOT do
             []
         end
 
-      body_nodes = lit_decls ++ [register_fn | entry_exports]
+      body_nodes = lit_decls ++ top_fn_decls ++ [register_fn | entry_exports]
 
       used_helpers =
         body_nodes
@@ -497,7 +507,33 @@ defmodule BeamJS.AOT do
 
   # ---- Module & function emission ----
 
-  defp compile_disassembled_module(mod_atom, functions, export_keys) do
+  defp build_fn_name_map(kept_modules) do
+    {map, _used} =
+      for {mod, fns} <- kept_modules,
+          {:function, fun, arity, _entry, _insns} <- fns,
+          reduce: {%{}, MapSet.new()} do
+        {acc, used} ->
+          base =
+            "_F_#{sanitize_js_id(Atom.to_string(mod))}_#{sanitize_js_id(Atom.to_string(fun))}_#{arity}"
+
+          name = unique_js_name(base, used, 1)
+          {Map.put(acc, {mod, fun, arity}, name), MapSet.put(used, name)}
+      end
+
+    map
+  end
+
+  defp sanitize_js_id(str), do: String.replace(str, ~r/[^a-zA-Z0-9_]/, "_")
+
+  defp unique_js_name(name, used, n) do
+    if MapSet.member?(used, name) do
+      unique_js_name("#{name}_#{n}", used, n + 1)
+    else
+      name
+    end
+  end
+
+  defp compile_disassembled_module(mod_atom, functions, export_keys, fn_name_map) do
     mod_name = Atom.to_string(mod_atom)
 
     kept_keys =
@@ -507,23 +543,64 @@ defmodule BeamJS.AOT do
 
     filtered_exports = Enum.filter(export_keys, &MapSet.member?(kept_keys, &1))
 
-    fn_props =
-      Enum.map(functions, fn {:function, name, arity, entry_label, insns} ->
-        compile_function(mod_name, Atom.to_string(name), arity, entry_label, insns)
+    {fn_decls, fn_props} =
+      functions
+      |> Enum.map(fn {:function, name, arity, entry_label, insns} ->
+        js_name = Map.fetch!(fn_name_map, {mod_atom, name, arity})
+        decl = compile_function_decl(js_name, mod_atom, name, arity, entry_label, insns)
+        prop = compile_module_adapter_prop(Atom.to_string(name), arity, js_name)
+        {decl, prop}
       end)
+      |> Enum.unzip()
 
-    E.expr_stmt(
-      E.call(
-        E.member(E.id("vm"), "registerModule"),
-        [E.lit(mod_name), E.object(fn_props), E.array(Enum.map(filtered_exports, &E.lit/1))]
+    reg_stmt =
+      E.expr_stmt(
+        E.call(
+          E.member(E.id("vm"), "registerModule"),
+          [E.lit(mod_name), E.object(fn_props), E.array(Enum.map(filtered_exports, &E.lit/1))]
+        )
       )
-    )
+
+    {fn_decls, reg_stmt}
   end
 
-  defp compile_function(mod_name, fun_name, arity, entry_label, insns) do
+  defp compile_module_adapter_prop(fun_name, arity, js_name) do
     key = "#{fun_name}/#{arity}"
+
+    {params, call_args} =
+      if arity == 0 do
+        {[E.id("vm"), E.id("proc")], [E.id("vm"), E.id("proc")]}
+      else
+        unpacked = Enum.map(0..(arity - 1)//1, fn i -> E.index(E.id("args"), E.lit(i)) end)
+        {[E.id("vm"), E.id("proc"), E.id("args")], [E.id("vm"), E.id("proc") | unpacked]}
+      end
+
+    adapter =
+      E.arrow_fn(
+        params,
+        [E.return_stmt(E.call(E.id(js_name), call_args))],
+        false
+      )
+
+    E.prop(E.lit(key), adapter)
+  end
+
+  defp compile_function_decl(js_name, mod_atom, fun_atom, arity, entry_label, insns) do
+    mod_name = Atom.to_string(mod_atom)
+    fun_name = Atom.to_string(fun_atom)
     blocks = split_into_label_blocks(insns)
     has_try = has_try_insns?(insns)
+    {max_x, max_y, max_fr} = scan_max_regs(insns, arity, has_try)
+
+    ctx = %{
+      mod_atom: mod_atom,
+      mod_name: mod_name,
+      fun_atom: fun_atom,
+      fun_name: fun_name,
+      arity: arity,
+      entry_label: entry_label,
+      max_y: max_y
+    }
 
     cases =
       Enum.map(blocks, fn {label, block_insns} ->
@@ -540,7 +617,7 @@ defmodule BeamJS.AOT do
 
             insn, {acc, cur_loc} ->
               emitted =
-                emit_insn(insn, mod_name, fun_name, arity)
+                emit_insn(insn, ctx)
                 |> Enum.map(&attach_loc(&1, cur_loc))
 
               {acc ++ emitted, cur_loc}
@@ -623,13 +700,25 @@ defmodule BeamJS.AOT do
         [switch_node]
       end
 
+    param_regs =
+      if arity > 0, do: Enum.map(0..(arity - 1)//1, fn i -> E.id("x#{i}") end), else: []
+
+    params = [E.id("vm"), E.id("proc") | param_regs]
+
+    extra_xs = if max_x >= arity, do: Enum.map(arity..max_x//1, &"x#{&1}"), else: []
+    ys = if max_y >= 0, do: Enum.map(0..max_y//1, &"y#{&1}"), else: []
+    frs = if max_fr >= 0, do: Enum.map(0..max_fr//1, &"fr#{&1}"), else: []
+    local_names = extra_xs ++ ys ++ frs
+
+    local_decl =
+      case local_names do
+        [] -> []
+        names -> [E.var_decls("let", names)]
+      end
+
     fn_stmts =
-      [
-        E.var_decl("const", "x", E.array([E.spread(E.id("args"))])),
-        E.var_decl("const", "y", E.array([])),
-        E.var_decl("const", "fr", E.array([])),
-        E.var_decl("let", "pc", E.lit(entry_label))
-      ] ++
+      local_decl ++
+        [E.var_decl("let", "pc", E.lit(entry_label))] ++
         if(
           has_try,
           do: [
@@ -640,10 +729,53 @@ defmodule BeamJS.AOT do
         ) ++
         [E.while_stmt(E.lit(true), loop_body)]
 
-    fn_expr = E.arrow_fn([E.id("vm"), E.id("proc"), E.id("args")], fn_stmts, true)
-
-    E.prop(E.lit(key), fn_expr)
+    E.fn_decl(js_name, params, fn_stmts, true)
   end
+
+  defp scan_max_regs(insns, arity, has_try) do
+    init_x = max(0, arity - 1)
+    init_x = if has_try, do: max(init_x, 2), else: init_x
+
+    Enum.reduce(insns, {init_x, -1, -1}, fn insn, acc ->
+      acc = scan_term_regs(insn, acc)
+      scan_implicit_regs(insn, acc)
+    end)
+  end
+
+  defp scan_term_regs({:x, i}, {mx, my, mfr}) when is_integer(i), do: {max(mx, i), my, mfr}
+  defp scan_term_regs({:y, i}, {mx, my, mfr}) when is_integer(i), do: {mx, max(my, i), mfr}
+  defp scan_term_regs({:fr, i}, {mx, my, mfr}) when is_integer(i), do: {mx, my, max(mfr, i)}
+  defp scan_term_regs({:literal, _}, acc), do: acc
+
+  defp scan_term_regs(t, acc) when is_tuple(t) do
+    t |> Tuple.to_list() |> Enum.reduce(acc, &scan_term_regs/2)
+  end
+
+  defp scan_term_regs([h | t], acc) do
+    acc = scan_term_regs(h, acc)
+    scan_term_regs(t, acc)
+  end
+
+  defp scan_term_regs(_, acc), do: acc
+
+  defp scan_implicit_regs({:call, a, _}, {mx, my, mfr}), do: {max(mx, max(0, a - 1)), my, mfr}
+  defp scan_implicit_regs({:call_only, a, _}, {mx, my, mfr}), do: {max(mx, max(0, a - 1)), my, mfr}
+  defp scan_implicit_regs({:call_last, a, _, _}, {mx, my, mfr}), do: {max(mx, max(0, a - 1)), my, mfr}
+  defp scan_implicit_regs({:call_ext, a, _}, {mx, my, mfr}), do: {max(mx, max(0, a - 1)), my, mfr}
+  defp scan_implicit_regs({:call_ext_only, a, _}, {mx, my, mfr}), do: {max(mx, max(0, a - 1)), my, mfr}
+  defp scan_implicit_regs({:call_ext_last, a, _, _}, {mx, my, mfr}), do: {max(mx, max(0, a - 1)), my, mfr}
+  defp scan_implicit_regs({:call_fun, a}, {mx, my, mfr}), do: {max(mx, a), my, mfr}
+  defp scan_implicit_regs({:call_fun2, _, a, _}, {mx, my, mfr}), do: {max(mx, max(0, a - 1)), my, mfr}
+  defp scan_implicit_regs({:apply, a}, {mx, my, mfr}), do: {max(mx, a + 1), my, mfr}
+  defp scan_implicit_regs({:apply_last, a, _}, {mx, my, mfr}), do: {max(mx, a + 1), my, mfr}
+  defp scan_implicit_regs(:send, {mx, my, mfr}), do: {max(mx, 1), my, mfr}
+  defp scan_implicit_regs(:raw_raise, {mx, my, mfr}), do: {max(mx, 2), my, mfr}
+  defp scan_implicit_regs({:allocate, n, _}, {mx, my, mfr}) when n > 0, do: {mx, max(my, n - 1), mfr}
+  defp scan_implicit_regs({:allocate_heap, n, _, _}, {mx, my, mfr}) when n > 0, do: {mx, max(my, n - 1), mfr}
+  defp scan_implicit_regs({:allocate_zero, n, _}, {mx, my, mfr}) when n > 0, do: {mx, max(my, n - 1), mfr}
+  defp scan_implicit_regs({:allocate_heap_zero, n, _, _}, {mx, my, mfr}) when n > 0, do: {mx, max(my, n - 1), mfr}
+  defp scan_implicit_regs({:trim, n, rem}, {mx, my, mfr}) when rem > 0, do: {mx, max(my, n + rem - 1), mfr}
+  defp scan_implicit_regs(_, acc), do: acc
 
   defp has_try_insns?(insns) do
     Enum.any?(insns, fn
@@ -694,6 +826,52 @@ defmodule BeamJS.AOT do
 
   # ---- Instruction emitter (returns list of ESTree statements) ----
 
+  defp emit_insn({:trim, n, _rem}, %{max_y: max_y}) when n > 0 and max_y >= n do
+    Enum.map(0..(max_y - n)//1, fn i ->
+      E.expr_stmt(E.assign(y_reg(i), y_reg(i + n)))
+    end)
+  end
+
+  defp emit_insn({:trim, _n, _rem}, _ctx), do: []
+
+  defp emit_insn(
+         {:call_only, arity, {t_mod, t_fun, arity}},
+         %{mod_atom: t_mod, fun_atom: t_fun, arity: arity, entry_label: entry_label}
+       ) do
+    emit_self_tail_call(entry_label)
+  end
+
+  defp emit_insn(
+         {:call_last, arity, {t_mod, t_fun, arity}, _dealloc},
+         %{mod_atom: t_mod, fun_atom: t_fun, arity: arity, entry_label: entry_label}
+       ) do
+    emit_self_tail_call(entry_label)
+  end
+
+  defp emit_insn(insn, ctx) do
+    emit_insn(insn, ctx.mod_name, ctx.fun_name, ctx.arity)
+  end
+
+  defp emit_self_tail_call(entry_label) do
+    cond_expr =
+      E.logical(
+        "||",
+        E.binary("<=", E.update("--", E.member(E.id("proc"), "reductions"), true), E.lit(0)),
+        E.member(E.id("proc"), "suspended")
+      )
+
+    [
+      E.if_stmt(cond_expr, [
+        E.expr_stmt(
+          E.await_expr(
+            E.call(E.member(E.member(E.id("vm"), "scheduler"), "maybeYield"), [E.id("proc")])
+          )
+        )
+      ])
+      | jump_to(entry_label)
+    ]
+  end
+
   defp emit_insn({:test_heap, _, _}, _, _, _), do: []
   defp emit_insn(:fclearerror, _, _, _), do: []
   defp emit_insn({:fcheckerror, _}, _, _, _), do: []
@@ -707,24 +885,24 @@ defmodule BeamJS.AOT do
   defp emit_insn(:int_code_end, _, _, _), do: []
   defp emit_insn(:nif_start, _, _, _), do: []
 
-  defp emit_insn({:allocate_zero, n, _}, _, _, _) do
-    Enum.map(0..(n - 1), fn i ->
-      E.expr_stmt(E.assign(E.index(E.id("y"), E.lit(i)), rt_id("NIL")))
+  defp emit_insn({:allocate_zero, n, _}, _, _, _) when n > 0 do
+    Enum.map(0..(n - 1)//1, fn i ->
+      E.expr_stmt(E.assign(y_reg(i), rt_id("NIL")))
     end)
   end
 
-  defp emit_insn({:allocate_heap_zero, n, _, _}, _, _, _) do
-    Enum.map(0..(n - 1), fn i ->
-      E.expr_stmt(E.assign(E.index(E.id("y"), E.lit(i)), rt_id("NIL")))
+  defp emit_insn({:allocate_zero, 0, _}, _, _, _), do: []
+
+  defp emit_insn({:allocate_heap_zero, n, _, _}, _, _, _) when n > 0 do
+    Enum.map(0..(n - 1)//1, fn i ->
+      E.expr_stmt(E.assign(y_reg(i), rt_id("NIL")))
     end)
   end
+
+  defp emit_insn({:allocate_heap_zero, 0, _, _}, _, _, _), do: []
 
   defp emit_insn({:init_yregs, {:list, regs}}, _, _, _) do
     Enum.map(regs, fn r -> E.expr_stmt(E.assign(emit_dst(r), rt_id("NIL"))) end)
-  end
-
-  defp emit_insn({:trim, n, _rem}, _, _, _) do
-    [E.expr_stmt(E.call(E.member(E.id("y"), "splice"), [E.lit(0), E.lit(n)]))]
   end
 
   # ---- Float register ops ----
@@ -1633,7 +1811,9 @@ defmodule BeamJS.AOT do
   defp rt_id(name), do: E.id(name)
   defp rt_call(name, args), do: E.call(E.id(name), args)
   defp pure_rt_call(name, args), do: E.pure_call(E.id(name), args)
-  defp x_reg(i), do: E.index(E.id("x"), E.lit(i))
+  defp x_reg(i), do: E.id("x#{i}")
+  defp y_reg(i), do: E.id("y#{i}")
+  defp fr_reg(i), do: E.id("fr#{i}")
 
   defp jump_to(lbl) do
     [E.expr_stmt(E.assign(E.id("pc"), E.lit(lbl))), E.continue_stmt()]
@@ -2008,14 +2188,14 @@ defmodule BeamJS.AOT do
   defp emit_x_args(arity), do: E.array(Enum.map(0..(arity - 1), &x_reg/1))
 
   defp emit_dst({:tr, reg, _type}), do: emit_dst(reg)
-  defp emit_dst({:x, i}), do: E.index(E.id("x"), E.lit(i))
-  defp emit_dst({:y, i}), do: E.index(E.id("y"), E.lit(i))
-  defp emit_dst({:fr, i}), do: E.index(E.id("fr"), E.lit(i))
+  defp emit_dst({:x, i}), do: x_reg(i)
+  defp emit_dst({:y, i}), do: y_reg(i)
+  defp emit_dst({:fr, i}), do: fr_reg(i)
 
   defp emit_val({:tr, reg, _type}), do: emit_val(reg)
-  defp emit_val({:x, i}), do: E.index(E.id("x"), E.lit(i))
-  defp emit_val({:y, i}), do: E.index(E.id("y"), E.lit(i))
-  defp emit_val({:fr, i}), do: E.index(E.id("fr"), E.lit(i))
+  defp emit_val({:x, i}), do: x_reg(i)
+  defp emit_val({:y, i}), do: y_reg(i)
+  defp emit_val({:fr, i}), do: fr_reg(i)
   defp emit_val(nil), do: rt_id("NIL")
   defp emit_val({:integer, n}), do: E.lit(n)
   defp emit_val({:float, f}), do: hoist_float_literal(f)

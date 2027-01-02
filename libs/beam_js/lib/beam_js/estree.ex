@@ -71,6 +71,17 @@ defmodule BeamJS.ESTree do
     }
   end
 
+  def var_decls(kind, names) when is_list(names) do
+    %{
+      type: "VariableDeclaration",
+      kind: kind,
+      declarations:
+        Enum.map(names, fn name ->
+          %{type: "VariableDeclarator", id: id(name), init: :null}
+        end)
+    }
+  end
+
   def while_stmt(test_expr, body_stmts) do
     %{type: "WhileStatement", test: test_expr, body: block(body_stmts)}
   end
@@ -192,6 +203,10 @@ defmodule BeamJS.ESTree do
 
   def unary(op, arg) do
     %{type: "UnaryExpression", operator: op, argument: arg, prefix: true}
+  end
+
+  def update(op, arg, prefix \\ true) do
+    %{type: "UpdateExpression", operator: op, argument: arg, prefix: prefix}
   end
 
   def conditional(test_expr, consequent, alternate) do
