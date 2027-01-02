@@ -1,6 +1,6 @@
 # BeamJS
 
-Pure Elixir `.beam -> ESTree JS AST` AOT compiler and `Code.eval_string`-style compiler targeting a tree-shakeable browser BEAM VM (`@beam-js/runtime`).
+Pure Elixir `.beam -> ESTree JS AST` AOT compiler and `Code.eval_string`-style compiler targeting a tree-shakeable browser BEAM VM (`@beam-vm/runtime`).
 
 ## Features
 

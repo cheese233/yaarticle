@@ -10,10 +10,10 @@ importers:
 
   assets:
     dependencies:
-      '@beam-js/phoenix':
+      '@beam-vm/phoenix':
         specifier: workspace:*
         version: link:../packages/phoenix
-      '@beam-js/runtime':
+      '@beam-vm/runtime':
         specifier: workspace:*
         version: link:../packages/runtime
       '@unocss/preset-uno':
@@ -51,7 +51,7 @@ importers:
 
   packages/phoenix:
     dependencies:
-      '@beam-js/runtime':
+      '@beam-vm/runtime':
         specifier: workspace:*
         version: link:../runtime
       astring:
@@ -70,7 +70,7 @@ importers:
 
   packages/runtime:
     devDependencies:
-      '@beam-js/bundler':
+      '@beam-vm/bundler':
         specifier: workspace:*
         version: link:../bundler
       jsdom:

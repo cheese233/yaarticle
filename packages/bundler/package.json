@@ -1,7 +1,23 @@
 {
-  "name": "@beam-js/bundler",
+  "name": "@beam-vm/bundler",
   "version": "0.1.0",
+  "description": "esbuild and Rollup/Vite plugins for bundling BeamJS ESTree .ast.json modules.",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cheese233/yaarticle.git",
+    "directory": "packages/bundler"
+  },
+  "homepage": "https://github.com/cheese233/yaarticle#readme",
   "type": "module",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

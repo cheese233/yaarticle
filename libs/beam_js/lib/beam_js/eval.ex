@@ -19,7 +19,7 @@ defmodule BeamJS.Eval do
     * `:vars` - list of variable names (atoms or strings) present in the input binding (default: `[]`)
     * `:aliases` - list of module atoms to `alias` inside the eval scope (default: `[]`)
     * `:module` - explicit module atom (default: unique generated module name)
-    * `:runtime_import` - runtime import specifier (default: `"@beam-js/runtime"`)
+    * `:runtime_import` - runtime import specifier (default: `"@beam-vm/runtime"`)
   """
   def compile_string(code, opts \\ []) when is_binary(code) do
     vars =
@@ -29,7 +29,7 @@ defmodule BeamJS.Eval do
       |> Enum.uniq()
 
     aliases = Keyword.get(opts, :aliases, [])
-    runtime_import = Keyword.get(opts, :runtime_import, "@beam-js/runtime")
+    runtime_import = Keyword.get(opts, :runtime_import, "@beam-vm/runtime")
 
     mod_name =
       Keyword.get_lazy(opts, :module, fn ->

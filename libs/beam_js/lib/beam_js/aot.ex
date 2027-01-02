@@ -77,12 +77,12 @@ defmodule BeamJS.AOT do
   ESTree `Program` AST map.
 
   Options:
-    * `:runtime_import` - import specifier for the runtime (default: `"@beam-js/runtime"`)
+    * `:runtime_import` - import specifier for the runtime (default: `"@beam-vm/runtime"`)
     * `:entry` - optional `{module, fun, arity}` tuple exported as `start(vm?, args?)`
     * `:tree_shake` - enable call-graph dead-function elimination from `:entry` (default: `true`)
   """
   def compile_modules(modules, opts \\ []) do
-    runtime_import = Keyword.get(opts, :runtime_import, "@beam-js/runtime")
+    runtime_import = Keyword.get(opts, :runtime_import, "@beam-vm/runtime")
     entry = Keyword.get(opts, :entry)
     tree_shake = Keyword.get(opts, :tree_shake, true)
 

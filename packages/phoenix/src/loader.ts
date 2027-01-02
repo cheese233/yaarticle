@@ -1,5 +1,5 @@
-import * as Runtime from "@beam-js/runtime";
-import { BeamTerm, BeamVM } from "@beam-js/runtime";
+import * as Runtime from "@beam-vm/runtime";
+import { BeamTerm, BeamVM } from "@beam-vm/runtime";
 import { generate } from "astring";
 import { SimpleSourceMap } from "./sourcemap.js";
 
@@ -67,8 +67,8 @@ async function importEsmSource(code: string): Promise<LoadedBeamModule> {
  * (`Blob` + `import()` in browsers, `data:` ESM + `import()` in Node) — zero
  * importmap required.
  *
- * If imports use a bare specifier (e.g. `"@beam-js/runtime"` without a URL),
- * falls back to binding the local `@beam-js/runtime` namespace directly.
+ * If imports use a bare specifier (e.g. `"@beam-vm/runtime"` without a URL),
+ * falls back to binding the local `@beam-vm/runtime` namespace directly.
  */
 export async function loadEstreeAst(
   vm: BeamVM,
@@ -88,7 +88,7 @@ export async function loadEstreeAst(
     return mod;
   }
 
-  // Bare-specifier fallback (e.g. embedded AST with "@beam-js/runtime")
+  // Bare-specifier fallback (e.g. embedded AST with "@beam-vm/runtime")
   const transformedBody: Array<Record<string, unknown>> = [];
   const exportedNames: string[] = [];
 

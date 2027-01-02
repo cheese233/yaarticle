@@ -1,7 +1,23 @@
 {
-  "name": "@beam-js/phoenix",
+  "name": "@beam-vm/phoenix",
   "version": "0.1.0",
+  "description": "Phoenix LiveView hook, Channel eval extension, and inline SourceMap AST loader for BeamJS.",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cheese233/yaarticle.git",
+    "directory": "packages/phoenix"
+  },
+  "homepage": "https://github.com/cheese233/yaarticle#readme",
   "type": "module",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -15,7 +31,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@beam-js/runtime": "workspace:*",
+    "@beam-vm/runtime": "workspace:*",
     "astring": "^1.9.0"
   },
   "devDependencies": {

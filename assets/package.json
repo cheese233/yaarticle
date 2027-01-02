@@ -8,8 +8,8 @@
     "dev": "node build.mjs --watch"
   },
   "dependencies": {
-    "@beam-js/phoenix": "workspace:*",
-    "@beam-js/runtime": "workspace:*",
+    "@beam-vm/phoenix": "workspace:*",
+    "@beam-vm/runtime": "workspace:*",
     "@unocss/preset-uno": "^66.0.0",
     "@unocss/runtime": "^66.0.0"
   },

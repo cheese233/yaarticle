@@ -18,7 +18,7 @@ import {
   listToArray,
   toJs,
   tuple
-} from "@beam-js/runtime";
+} from "@beam-vm/runtime";
 import { ESTreeProgram, loadEstreeAst } from "./loader.js";
 
 export interface PhoenixPushLike {
@@ -33,7 +33,7 @@ export interface PhoenixChannelLike {
 
 export interface PhoenixEvalExtensionOptions {
   channel: PhoenixChannelLike;
-  /** Absolute ESM URL for `@beam-js/runtime` (enables native Blob/ESM `import()` with zero importmap). */
+  /** Absolute ESM URL for `@beam-vm/runtime` (enables native Blob/ESM `import()` with zero importmap). */
   runtimeImport?: string;
   aliases?: string[];
   timeoutMs?: number;
@@ -138,7 +138,7 @@ export function createPhoenixEvalExtension(
   }
 
   return {
-    name: "@beam-js/phoenix:code-eval",
+    name: "@beam-vm/phoenix:code-eval",
     setup(vm: BeamVM) {
       vm.registerBifs("Elixir.Code", {
         "eval_string/1": (vmInst, proc, [codeTerm]) =>

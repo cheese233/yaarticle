@@ -2,7 +2,7 @@ defmodule BeamJS.JS do
   @compile {:no_warn_undefined, :beam_js_ffi}
   @moduledoc """
   Generic JS FFI primitives for interacting with browser/JS objects, methods,
-  constructors, and Promises from Elixir code running on @beam-js/runtime.
+  constructors, and Promises from Elixir code running on @beam-vm/runtime.
   """
 
   def global(), do: :beam_js_ffi.global()

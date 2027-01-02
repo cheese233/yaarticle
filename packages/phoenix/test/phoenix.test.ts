@@ -11,7 +11,7 @@ import {
   list,
   registerCoreBifs,
   tuple
-} from "@beam-js/runtime";
+} from "@beam-vm/runtime";
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -35,7 +35,7 @@ function runElixirRemoteEval(
   code: string,
   vars: string[],
   aliases: string[] = [],
-  runtimeImport = "@beam-js/runtime"
+  runtimeImport = "@beam-vm/runtime"
 ): any {
   const scriptPath = join(tempDir, `eval_${Math.random().toString(36).slice(2)}.exs`);
   const outPath = join(tempDir, `eval_${Math.random().toString(36).slice(2)}.json`);
@@ -112,7 +112,7 @@ function createLocalPhoenixChannelBridge(
           payload.code as string,
           (payload.vars as string[]) ?? [],
           (payload.aliases as string[]) ?? [],
-          (payload.runtime_import as string) ?? "@beam-js/runtime"
+          (payload.runtime_import as string) ?? "@beam-vm/runtime"
         );
         if (res.ok) {
           handlers.ok?.({ module: res.module, ast: res.ast });
@@ -126,7 +126,7 @@ function createLocalPhoenixChannelBridge(
   };
 }
 
-describe("@beam-js/runtime BIF extensions, SourceMap, & @beam-js/phoenix", () => {
+describe("@beam-vm/runtime BIF extensions, SourceMap, & @beam-vm/phoenix", () => {
   beforeAll(() => {
     tempDir = mkdtempSync(join(tmpdir(), "beam-js-phx-"));
   });

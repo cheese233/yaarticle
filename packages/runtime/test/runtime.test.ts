@@ -27,7 +27,7 @@ import {
   tuple
 } from "../src/index.js";
 
-describe("@beam-js/runtime terms", () => {
+describe("@beam-vm/runtime terms", () => {
   it("distinguishes exact equality (=:=) from arithmetic equality (==)", () => {
     expect(eqExact(1, float(1.0))).toBe(false);
     expect(eq(1, float(1.0))).toBe(true);
@@ -55,7 +55,7 @@ describe("@beam-js/runtime terms", () => {
   });
 });
 
-describe("@beam-js/runtime scheduler & trampoline", () => {
+describe("@beam-vm/runtime scheduler & trampoline", () => {
   it("handles deep tail recursion without stack overflow", async () => {
     const vm = createVM();
     vm.registerModule("bench", {
@@ -107,7 +107,7 @@ describe("@beam-js/runtime scheduler & trampoline", () => {
   });
 });
 
-describe("@beam-js/runtime core BIFs & JS FFI", () => {
+describe("@beam-vm/runtime core BIFs & JS FFI", () => {
   it("executes erlang, maps, and lists BIFs", async () => {
     const vm = createVM({ extensions: [registerCoreBifs] });
     expect(await vm.run("erlang", "+", [20, 22])).toBe(42);

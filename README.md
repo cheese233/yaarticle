@@ -22,9 +22,9 @@ A Mix + pnpm monorepo powering **YaArticle**, a personal blog & interactive CMS 
 
 ### JavaScript Packages (`packages/`)
 
-- **`packages/runtime` (`@beam-js/runtime`)**: Tree-shakeable pure JS/TS BEAM VM (`sideEffects: false`, individual named `bif_*` exports, Promise cooperative scheduler, tail-call trampoline, bit-level `BsMatchState`, and `BeamVM` BIF extension API).
-- **`packages/bundler` (`@beam-js/bundler`)**: ESTree `.ast.json` -> JS bundler plugins for **esbuild** and **Rollup / Vite**.
-- **`packages/phoenix` (`@beam-js/phoenix`)**: Inline VLQ SourceMap v3 emitter (`SimpleSourceMap`), native ESM `Blob`/URL AST loader (`loadEstreeAst`), `Elixir.Code.eval_string/1,2` & `:beam_js_server.call/3` extensions, and `createBeamJSIslandHook` (`phx-hook="BeamJSIsland"` with shared singleton VM + unmount cleanup).
+- **`packages/runtime` (`@beam-vm/runtime`)**: Tree-shakeable pure JS/TS BEAM VM (`sideEffects: false`, individual named `bif_*` exports, Promise cooperative scheduler, tail-call trampoline, bit-level `BsMatchState`, and `BeamVM` BIF extension API).
+- **`packages/bundler` (`@beam-vm/bundler`)**: ESTree `.ast.json` -> JS bundler plugins for **esbuild** and **Rollup / Vite**.
+- **`packages/phoenix` (`@beam-vm/phoenix`)**: Inline VLQ SourceMap v3 emitter (`SimpleSourceMap`), native ESM `Blob`/URL AST loader (`loadEstreeAst`), `Elixir.Code.eval_string/1,2` & `:beam_js_server.call/3` extensions, and `createBeamJSIslandHook` (`phx-hook="BeamJSIsland"` with shared singleton VM + unmount cleanup).
 
 ## Quick Start
 

@@ -19,7 +19,7 @@ defmodule BeamJSTest do
     assert %{type: "Program", sourceType: "module", body: [import_node | _]} = ast
     assert %{
              type: "ImportDeclaration",
-             source: %{type: "Literal", value: "@beam-js/runtime"},
+             source: %{type: "Literal", value: "@beam-vm/runtime"},
              specifiers: [%{type: "ImportSpecifier"} | _]
            } = import_node
 

@@ -7,7 +7,7 @@ import {
   fromJs,
   isPid,
   jsRef
-} from "@beam-js/runtime";
+} from "@beam-vm/runtime";
 import { PhoenixChannelLike, createPhoenixEvalExtension } from "./extension.js";
 import { loadEstreeAst } from "./loader.js";
 
@@ -27,7 +27,7 @@ export interface CreateBeamJSHookOptions {
   Socket: new (endpoint: string, opts?: Record<string, unknown>) => PhoenixSocketLike;
   /** Additional BeamVM extensions to register alongside Phoenix remote eval. */
   extensions?: Array<BeamExtension | ((vm: BeamVM) => void)>;
-  /** Explicit ESM URL for `@beam-js/runtime` (overrides `data-beam-runtime`). */
+  /** Explicit ESM URL for `@beam-vm/runtime` (overrides `data-beam-runtime`). */
   runtimeImport?: string;
   /** Module aliases allowed during remote `Code.eval_string`. */
   evalAliases?: string[];

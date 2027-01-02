@@ -2,7 +2,7 @@ defmodule BeamJS do
   @moduledoc """
   Pure Elixir entry point for compiling a `do ... end` block (using our isolated
   `BeamJS.Kernel` subset) into a standard ESTree JS AST (`Program` map or JSON)
-  targeting `@beam-js/runtime`, ready to be built by esbuild / Rollup / Vite.
+  targeting `@beam-vm/runtime`, ready to be built by esbuild / Rollup / Vite.
 
   Browser/JS FFI modules (`BeamJS.JS`, `BeamJS.DOM`) are NOT auto-imported or
   auto-bundled; pass `extra_modules: [BeamJS.JS, BeamJS.DOM]` and alias them
@@ -18,7 +18,7 @@ defmodule BeamJS do
   Options:
     * `:module` - module name to compile into (default: `BeamJS.App`)
     * `:entry` - `{fun_atom, arity}` entry point for exported `start/2` (default: `{:main, 0}`)
-    * `:runtime_import` - import specifier for runtime (default: `"@beam-js/runtime"`)
+    * `:runtime_import` - import specifier for runtime (default: `"@beam-vm/runtime"`)
     * `:extra_modules` - additional Elixir modules to AOT-compile alongside the block (default: `[]`)
     * `:format` - `:ast` (default, returns ESTree map) or `:json` (returns ESTree JSON string)
   """
@@ -37,7 +37,7 @@ defmodule BeamJS do
   def compile_quoted(block_ast, opts \\ []) do
     mod_name = Keyword.get(opts, :module, BeamJS.App)
     {entry_fun, entry_arity} = Keyword.get(opts, :entry, {:main, 0})
-    runtime_import = Keyword.get(opts, :runtime_import, "@beam-js/runtime")
+    runtime_import = Keyword.get(opts, :runtime_import, "@beam-vm/runtime")
     extra_modules = Keyword.get(opts, :extra_modules, [])
     tree_shake = Keyword.get(opts, :tree_shake, true)
     format = Keyword.get(opts, :format, :ast)

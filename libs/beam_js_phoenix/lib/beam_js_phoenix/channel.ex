@@ -26,7 +26,7 @@ defmodule BeamJS.Phoenix.Channel do
   def handle_in("eval", %{"code" => code} = params, socket) when is_binary(code) do
     vars = Map.get(params, "vars", [])
     aliases = resolve_aliases(Map.get(params, "aliases"))
-    runtime_import = Map.get(params, "runtime_import", "@beam-js/runtime")
+    runtime_import = Map.get(params, "runtime_import", "@beam-vm/runtime")
 
     case BeamJS.Eval.compile_string(code,
            vars: vars,

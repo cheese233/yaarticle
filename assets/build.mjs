@@ -96,8 +96,8 @@ const commonEsbuildOptions = {
   platform: "browser",
   logLevel: "info",
   alias: {
-    "@beam-js/runtime": resolve(packagesDir, "runtime/src/index.ts"),
-    "@beam-js/phoenix": resolve(packagesDir, "phoenix/src/index.ts")
+    "@beam-vm/runtime": resolve(packagesDir, "runtime/src/index.ts"),
+    "@beam-vm/phoenix": resolve(packagesDir, "phoenix/src/index.ts")
   }
 };
 

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { buildAstWithEsbuild } from "@beam-js/bundler";
+import { buildAstWithEsbuild } from "@beam-vm/bundler";
 import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -59,7 +59,7 @@ File.write!(${JSON.stringify(astPath)}, ast_json)
   return pathToFileURL(outPath).href;
 }
 
-describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-js/runtime E2E", () => {
+describe("Elixir BeamJS.compile (ESTree AST) -> esbuild -> @beam-vm/runtime E2E", () => {
   beforeAll(() => {
     tempDir = mkdtempSync(join(tmpdir(), "beam-js-e2e-"));
   });

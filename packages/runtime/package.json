@@ -1,8 +1,24 @@
 {
-  "name": "@beam-js/runtime",
+  "name": "@beam-vm/runtime",
   "version": "0.1.0",
+  "description": "Tree-shakeable pure TypeScript/JavaScript BEAM VM runtime for BeamJS AOT-compiled Elixir.",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cheese233/yaarticle.git",
+    "directory": "packages/runtime"
+  },
+  "homepage": "https://github.com/cheese233/yaarticle#readme",
   "type": "module",
   "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -17,7 +33,7 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
-    "@beam-js/bundler": "workspace:*",
+    "@beam-vm/bundler": "workspace:*",
     "jsdom": "^26.0.0",
     "typescript": "^5.8.0",
     "vitest": "^3.1.0"
