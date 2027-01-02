@@ -85,6 +85,45 @@ class BitBuilder {
     }
   }
 
+  pushInt32(val: number, bits: number, little: boolean): void {
+    if (bits < 0) throw new BeamError(atom("badarg"), "negative bit size");
+    if (bits === 0) return;
+    if (bits === 8) {
+      this.pushByte(val);
+      return;
+    }
+    const v0 = val >>> 0;
+    if (little && bits >= 8 && (bits & 7) === 0) {
+      const numBytes = bits >> 3;
+      let v = v0;
+      for (let i = 0; i < numBytes; i++) {
+        this.pushByte(v & 0xff);
+        v >>>= 8;
+      }
+    } else if (little && bits > 8) {
+      const fullBytes = bits >> 3;
+      const remBits = bits & 7;
+      let v = v0;
+      for (let i = 0; i < fullBytes; i++) {
+        this.pushByte(v & 0xff);
+        v >>>= 8;
+      }
+      for (let k = remBits - 1; k >= 0; k--) {
+        this.pushBit((v >>> k) & 1);
+      }
+    } else if ((this.bitLen & 7) === 0 && (bits & 7) === 0) {
+      const numBytes = bits >> 3;
+      for (let shift = (numBytes - 1) * 8; shift >= 0; shift -= 8) {
+        this.bytes.push((v0 >>> shift) & 0xff);
+      }
+      this.bitLen += bits;
+    } else {
+      for (let k = bits - 1; k >= 0; k--) {
+        this.pushBit((v0 >>> k) & 1);
+      }
+    }
+  }
+
   pushInt(val: bigint, bits: number, little: boolean): void {
     if (bits < 0) throw new BeamError(atom("badarg"), "negative bit size");
     if (bits === 0) return;
@@ -200,7 +239,20 @@ export function bsCreateBin(segments: BsCreateSegment[]): BeamBinary {
         if (!isInteger(seg.value)) {
           throw new BeamError(atom("badarg"), "expected integer in bs_create_bin");
         }
-        builder.pushInt(toBigInt(seg.value), seg.size, Boolean(seg.little));
+        if (
+          typeof seg.value === "number" &&
+          seg.size <= 32 &&
+          seg.value >= -0x80000000 &&
+          seg.value <= 0xffffffff
+        ) {
+          if (seg.size === 8) {
+            builder.pushByte(seg.value);
+          } else {
+            builder.pushInt32(seg.value, seg.size, Boolean(seg.little));
+          }
+        } else {
+          builder.pushInt(toBigInt(seg.value), seg.size, Boolean(seg.little));
+        }
         break;
       }
       case "float": {

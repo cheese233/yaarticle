@@ -219,6 +219,70 @@ export function bsReadInt(
   if (bits < 0 || ctx.bitPos + bits > ctx.bitLength) return null;
   if (bits === 0) return 0;
 
+  // Ultra-hot byte-aligned single-byte Smi fast path (Jason, Makeup, HPAX)
+  if (bits === 8 && (ctx.bitPos & 7) === 0) {
+    const b = ctx.bytes[ctx.bitPos >> 3];
+    ctx.bitPos += 8;
+    return signed && b >= 128 ? b - 256 : b;
+  }
+
+  // Zero-BigInt 32-bit fast path (byte-aligned 16/24/32-bit & big-endian unaligned 1..32-bit)
+  if (bits <= 32) {
+    const bytes = ctx.bytes;
+    if ((ctx.bitPos & 7) === 0 && (bits & 7) === 0) {
+      const bytePos = ctx.bitPos >> 3;
+      let u: number;
+      if (little) {
+        if (bits === 16) {
+          u = bytes[bytePos] | (bytes[bytePos + 1] << 8);
+        } else if (bits === 24) {
+          u = bytes[bytePos] | (bytes[bytePos + 1] << 8) | (bytes[bytePos + 2] << 16);
+        } else {
+          u =
+            (bytes[bytePos] |
+              (bytes[bytePos + 1] << 8) |
+              (bytes[bytePos + 2] << 16) |
+              (bytes[bytePos + 3] << 24)) >>>
+            0;
+        }
+      } else {
+        if (bits === 16) {
+          u = (bytes[bytePos] << 8) | bytes[bytePos + 1];
+        } else if (bits === 24) {
+          u = (bytes[bytePos] << 16) | (bytes[bytePos + 1] << 8) | bytes[bytePos + 2];
+        } else {
+          u =
+            ((bytes[bytePos] << 24) |
+              (bytes[bytePos + 1] << 16) |
+              (bytes[bytePos + 2] << 8) |
+              bytes[bytePos + 3]) >>>
+            0;
+        }
+      }
+      ctx.bitPos += bits;
+      if (signed) {
+        const shift = 32 - bits;
+        return (u << shift) >> shift;
+      }
+      return u;
+    }
+
+    if (!little || bits <= 8) {
+      const startBit = ctx.bitPos;
+      let u = 0;
+      for (let i = 0; i < bits; i++) {
+        const bi = startBit + i;
+        u = (u << 1) | ((bytes[bi >> 3] >> (7 - (bi & 7))) & 1);
+      }
+      ctx.bitPos = startBit + bits;
+      if (signed) {
+        const shift = 32 - bits;
+        return (u << shift) >> shift;
+      }
+      return u >>> 0;
+    }
+  }
+
   let val = 0n;
   if (little && bits >= 8 && (bits & 7) === 0) {
     const numBytes = bits >> 3;
@@ -446,6 +510,21 @@ export function bsReadUtf32(ctx: BsMatchState, little = false): BeamInteger | nu
 }
 
 export function bsMatchEq(ctx: BsMatchState, bits: number, expected: BeamInteger): boolean {
+  if (bits < 0 || ctx.bitPos + bits > ctx.bitLength) return false;
+  if (typeof expected === "number" && bits <= 32) {
+    if (bits === 8 && (ctx.bitPos & 7) === 0) {
+      if (ctx.bytes[ctx.bitPos >> 3] !== expected) return false;
+      ctx.bitPos += 8;
+      return true;
+    }
+    const saved = ctx.bitPos;
+    const val = bsReadInt(ctx, bits, false, false);
+    if (val !== expected) {
+      ctx.bitPos = saved;
+      return false;
+    }
+    return true;
+  }
   const saved = ctx.bitPos;
   const val = bsReadInt(ctx, bits);
   if (val === null || toBigInt(val) !== toBigInt(expected)) {
