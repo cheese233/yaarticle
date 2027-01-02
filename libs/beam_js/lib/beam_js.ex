@@ -76,13 +76,17 @@ defmodule BeamJS do
 
     included_beams =
       (@default_modules ++ extra_modules)
-      |> Enum.uniq()
-      |> Enum.map(fn mod ->
-        case :code.get_object_code(mod) do
-          {^mod, bin, _file} -> {mod, bin}
-          :error -> raise "Could not load .beam object code for #{inspect(mod)}"
-        end
+      |> Enum.map(fn
+        {mod, bin} when is_atom(mod) and is_binary(bin) ->
+          {mod, bin}
+
+        mod when is_atom(mod) ->
+          case :code.get_object_code(mod) do
+            {^mod, bin, _file} -> {mod, bin}
+            :error -> raise "Could not load .beam object code for #{inspect(mod)}"
+          end
       end)
+      |> Enum.uniq_by(&elem(&1, 0))
 
     ast =
       BeamJS.AOT.compile_modules(

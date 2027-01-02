@@ -522,4 +522,139 @@ File.write!(${JSON.stringify(astPath)}, BeamJS.to_json(ast))
       )
     ).toBe(true);
   });
+
+  // Round 2 Polish: #1 @enforce_keys struct!/1,2, #2 custom defexception Exception.message/1, #3 {mod, bin} extra_modules
+  it("Round 2 Polish: enforces @enforce_keys in struct!/1,2, dispatches custom defexception message/1, and accepts {mod, bin} extra_modules with tree_shake: true", async () => {
+    const scriptPath = join(tempDir, "round2_polish.exs");
+    const astPath = join(tempDir, "round2_polish.ast.json");
+    const outPath = join(tempDir, "round2_polish.mjs");
+
+    const script = `
+enforced_mods =
+  Code.compile_quoted(quote do
+    defmodule BeamJS.AuditReg.EnforcedStruct do
+      @enforce_keys [:req]
+      defstruct [:req, opt: 1]
+    end
+  end)
+
+custom_ex_mods =
+  Code.compile_quoted(quote do
+    defmodule BeamJS.AuditReg.CustomErr do
+      defexception [:code]
+      def message(%{code: c}), do: "custom code=" <> to_string(c)
+    end
+  end)
+
+block_ast = Code.string_to_quoted!("""
+  alias BeamJS.AuditReg.EnforcedStruct
+  alias BeamJS.AuditReg.CustomErr
+
+  def main() do
+    # #1a: struct!/2 with missing @enforce_keys raises ArgumentError
+    missing_2 =
+      try do
+        struct!(EnforcedStruct, [])
+      rescue
+        e in ArgumentError -> {:arg_err, Exception.message(e)}
+      end
+
+    # #1b: struct!/1 with missing @enforce_keys raises ArgumentError
+    missing_1 =
+      try do
+        struct!(EnforcedStruct)
+      rescue
+        e in ArgumentError -> {:arg_err, Exception.message(e)}
+      end
+
+    # #1c: struct!/2 with keyword list and map succeed
+    ok_kw = struct!(EnforcedStruct, req: 42)
+    ok_map = struct!(EnforcedStruct, %{req: 99, opt: 7})
+
+    # #1d: struct!/2 with unknown key raises KeyError
+    unknown_key =
+      try do
+        struct!(EnforcedStruct, req: 1, bad: 2)
+      rescue
+        e in KeyError -> {:key_err, e.key}
+      end
+
+    # #1e: struct/2 (non-bang) does NOT enforce keys
+    non_bang = struct(EnforcedStruct, [])
+
+    # #2a: Exception.message/1 dispatches to custom defexception message/1 (via raise Mod, attrs)
+    custom_msg_1 =
+      try do
+        raise CustomErr, code: 404
+      rescue
+        e -> Exception.message(e)
+      end
+
+    # #2b: Exception.message/1 dispatches on literal struct %CustomErr{code: 500} under tree_shake: true
+    custom_msg_2 =
+      try do
+        raise %CustomErr{code: 500}
+      rescue
+        e -> Exception.message(e)
+      end
+
+    %{
+      missing_2: missing_2,
+      missing_1: missing_1,
+      ok_kw: {ok_kw.req, ok_kw.opt},
+      ok_map: {ok_map.req, ok_map.opt},
+      unknown_key: unknown_key,
+      non_bang: {non_bang.req, non_bang.opt},
+      custom_msg_1: custom_msg_1,
+      custom_msg_2: custom_msg_2
+    }
+  end
+""")
+
+ast_json =
+  BeamJS.compile_quoted(
+    block_ast,
+    module: BeamJS.AuditReg.Round2Polish,
+    entry: {:main, 0},
+    runtime_import: ${JSON.stringify(RUNTIME_ENTRY)},
+    extra_modules: enforced_mods ++ custom_ex_mods,
+    tree_shake: true,
+    format: :json
+  )
+
+File.write!(${JSON.stringify(astPath)}, ast_json)
+`;
+    writeFileSync(scriptPath, script, "utf8");
+    execFileSync("mix", ["run", "--no-compile", scriptPath], {
+      cwd: REPO_ROOT,
+      shell: true,
+      stdio: "pipe"
+    });
+    await buildAstWithEsbuild(astPath, { outfile: outPath, format: "esm", bundle: false });
+
+    const mod = await import(pathToFileURL(outPath).href);
+    const res = (await mod.start(createVM())) as any;
+    const get = (k: string) =>
+      res.entries.find(([ek]: [any, any]) => ek.tag === "atom" && ek.name === k)?.[1];
+    const dec = (b: any) => new TextDecoder().decode(b.bytes);
+
+    // #1a & #1b
+    const m2 = get("missing_2");
+    expect(m2.elements[0]).toEqual(atom("arg_err"));
+    expect(dec(m2.elements[1])).toContain(":req");
+
+    const m1 = get("missing_1");
+    expect(m1.elements[0]).toEqual(atom("arg_err"));
+    expect(dec(m1.elements[1])).toContain(":req");
+
+    // #1c, #1d, #1e
+    expect(eqExact(get("ok_kw"), tuple(42, 1))).toBe(true);
+    expect(eqExact(get("ok_map"), tuple(99, 7))).toBe(true);
+    expect(eqExact(get("unknown_key"), tuple(atom("key_err"), atom("bad")))).toBe(true);
+    expect(eqExact(get("non_bang"), tuple(atom("nil"), 1))).toBe(true);
+
+    // #2a & #2b
+    expect(dec(get("custom_msg_1"))).toBe("custom code=404");
+    expect(dec(get("custom_msg_2"))).toBe("custom code=500");
+  });
 });

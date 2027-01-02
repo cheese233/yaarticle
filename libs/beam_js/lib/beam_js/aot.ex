@@ -82,9 +82,13 @@ defmodule BeamJS.AOT do
                  :beam_js_kernel_membership,
                  :elixir_erl_pass,
                  Exception,
+                 ArgumentError,
+                 RuntimeError,
+                 KeyError,
                  Access,
                  String.Chars,
                  List.Chars,
+                 List,
                  Enum,
                  Collectable
                ])
@@ -392,15 +396,34 @@ defmodule BeamJS.AOT do
     end
   end
 
+  defp scan_literal_deps({:literal, mod}, fn_index, mfas, bifs) when is_atom(mod) do
+    scan_literal_deps({:atom, mod}, fn_index, mfas, bifs)
+  end
+
   defp scan_literal_deps({:atom, mod}, fn_index, mfas, bifs) when is_atom(mod) do
     target_mod = if mod == Kernel, do: BeamJS.Kernel, else: mod
 
-    # Keep __struct__/0,1 and exception/1 on user modules referenced by atom
+    # Keep __struct__/0,1, exception/1, and message/1 on user modules referenced by atom
     extra =
       [{target_mod, :__struct__, 0}, {target_mod, :__struct__, 1}, {target_mod, :exception, 1}, {target_mod, :message, 1}]
       |> Enum.filter(&Map.has_key?(fn_index, &1))
 
     {extra ++ mfas, bifs}
+  end
+
+  defp scan_literal_deps(map, fn_index, mfas, bifs) when is_map(map) do
+    map
+    |> Map.to_list()
+    |> Enum.reduce({mfas, bifs}, fn {k, v}, {m, b} ->
+      {m, b} =
+        if is_atom(k),
+          do: scan_literal_deps({:atom, k}, fn_index, m, b),
+          else: scan_literal_deps(k, fn_index, m, b)
+
+      if is_atom(v),
+        do: scan_literal_deps({:atom, v}, fn_index, m, b),
+        else: scan_literal_deps(v, fn_index, m, b)
+    end)
   end
 
   defp scan_literal_deps(tuple, fn_index, mfas, bifs) when is_tuple(tuple) do

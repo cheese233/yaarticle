@@ -8,6 +8,7 @@ import {
   bitSize,
   bitstring,
   cons,
+  eq,
   isAtom,
   isBitstring,
   isCons,
@@ -195,6 +196,13 @@ export const bif_Elixir_Collectable_into_1: BeamFn = (vm, _proc, [collectable]) 
   throw new BeamError(atom("badarg"), "Collectable protocol not implemented for term");
 };
 
+export const bif_Elixir_List_delete_2: BeamFn = (_vm, _p, [xs, item]) => {
+  const arr = listToArray(xs);
+  const idx = arr.findIndex((el) => eq(el, item));
+  if (idx === -1) return xs;
+  return list(...arr.slice(0, idx), ...arr.slice(idx + 1));
+};
+
 export function createKernelEnumExtension(): BeamExtension {
   return {
     name: "@beam-vm/runtime:kernel-enum",
@@ -209,6 +217,9 @@ export function createKernelEnumExtension(): BeamExtension {
       });
       vm.registerBifs("Elixir.Collectable", {
         "into/1": bif_Elixir_Collectable_into_1
+      });
+      vm.registerBifs("Elixir.List", {
+        "delete/2": bif_Elixir_List_delete_2
       });
     }
   };

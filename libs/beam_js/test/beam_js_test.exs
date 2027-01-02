@@ -111,4 +111,36 @@ defmodule BeamJSTest do
     assert MapSet.difference(kf, bkf) |> Enum.sort() == []
     assert MapSet.difference(km, bkm) |> Enum.sort() == []
   end
+
+  test "compile_quoted/2 accepts in-memory {mod, beam_bin} tuples in :extra_modules" do
+    compiled =
+      Code.compile_quoted(
+        quote do
+          defmodule BeamJS.TestInMemoryExtra do
+            def double(x), do: x * 2
+          end
+        end
+      )
+
+    try do
+      json =
+        BeamJS.compile_quoted(
+          quote do
+            def main(), do: BeamJS.TestInMemoryExtra.double(21)
+          end,
+          module: BeamJS.TestInMemoryCaller,
+          entry: {:main, 0},
+          extra_modules: compiled,
+          format: :json
+        )
+
+      assert String.contains?(json, ~s("Elixir.BeamJS.TestInMemoryExtra"))
+      assert String.contains?(json, ~s("double/1"))
+    after
+      for {mod, _} <- compiled do
+        :code.purge(mod)
+        :code.delete(mod)
+      end
+    end
+  end
 end

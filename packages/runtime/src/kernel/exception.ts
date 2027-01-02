@@ -234,7 +234,62 @@ export const bif_Elixir_Exception_normalize_3: BeamFn = (_vm, _p, [kind, reason,
   return reason;
 };
 
-export const bif_Elixir_Exception_message_1: BeamFn = (_vm, _p, [ex]) => {
+function buildBuiltinException(
+  structName: string,
+  defaultFields: Array<[string, BeamTerm]>,
+  attrs: BeamTerm
+): BeamTerm {
+  if (isBinary(attrs)) {
+    return makeExStruct(structName, [
+      ...defaultFields.filter(([k]) => k !== "message"),
+      ["message", attrs]
+    ]);
+  }
+  const map = new Map<string, BeamTerm>(defaultFields);
+  if (isCons(attrs) || isNil(attrs)) {
+    for (const item of listToArray(attrs)) {
+      if (isTuple(item) && item.elements.length === 2 && isAtom(item.elements[0])) {
+        map.set(item.elements[0].name, item.elements[1]);
+      }
+    }
+  } else {
+    map.set("message", binaryFromString(formatTerm(attrs)));
+  }
+  return makeExStruct(structName, [...map.entries()]);
+}
+
+export const bif_Elixir_ArgumentError_exception_1: BeamFn = (_vm, _p, [attrs]) =>
+  buildBuiltinException(
+    "Elixir.ArgumentError",
+    [["message", binaryFromString("argument error")]],
+    attrs
+  );
+
+export const bif_Elixir_RuntimeError_exception_1: BeamFn = (_vm, _p, [attrs]) =>
+  buildBuiltinException(
+    "Elixir.RuntimeError",
+    [["message", binaryFromString("runtime error")]],
+    attrs
+  );
+
+export const bif_Elixir_KeyError_exception_1: BeamFn = (_vm, _p, [attrs]) =>
+  buildBuiltinException(
+    "Elixir.KeyError",
+    [
+      ["key", atom("nil")],
+      ["term", atom("nil")],
+      ["message", atom("nil")]
+    ],
+    attrs
+  );
+
+export const bif_Elixir_Exception_message_1: BeamFn = async (vm, proc, [ex]) => {
+  if (isMap(ex)) {
+    const st = mapGet(ex, atom("__struct__"));
+    if (st && isAtom(st) && vm.hasFunction(st.name, "message", 1)) {
+      return vm.call(proc, st.name, "message", 1, [ex]);
+    }
+  }
   return binaryFromString(formatExceptionMessage(ex));
 };
 
@@ -268,6 +323,15 @@ export function createKernelExceptionExtension(): BeamExtension {
       vm.registerBifs("Elixir.Exception", {
         "normalize/3": bif_Elixir_Exception_normalize_3,
         "message/1": bif_Elixir_Exception_message_1
+      });
+      vm.registerBifs("Elixir.ArgumentError", {
+        "exception/1": bif_Elixir_ArgumentError_exception_1
+      });
+      vm.registerBifs("Elixir.RuntimeError", {
+        "exception/1": bif_Elixir_RuntimeError_exception_1
+      });
+      vm.registerBifs("Elixir.KeyError", {
+        "exception/1": bif_Elixir_KeyError_exception_1
       });
       vm.registerBifs("elixir_erl_pass", {
         "no_parens_remote/2": bif_elixir_erl_pass_no_parens_remote_2,
