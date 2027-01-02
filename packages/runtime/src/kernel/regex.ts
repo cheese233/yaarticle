@@ -94,7 +94,14 @@ export const bif_beam_js_kernel_regex_compile_2: BeamFn = (_vm, _p, [sourceTerm,
 
 export const bif_beam_js_kernel_regex_match_2: BeamFn = (_vm, _p, [left, right]) => {
   if (!isBinary(left)) {
-    throw new BeamError(atom("function_clause"), "no function clause matching in Kernel.=~/2");
+    throw new BeamError(
+      beamMap([
+        [atom("__struct__"), atom("Elixir.FunctionClauseError")],
+        [atom("__exception__"), ATOM_TRUE],
+        [atom("message"), binaryFromString("no function clause matching in Kernel.=~/2")]
+      ]),
+      "no function clause matching in Kernel.=~/2"
+    );
   }
   const str = binaryToString(left);
   if (isBinary(right)) {
@@ -114,7 +121,14 @@ export const bif_beam_js_kernel_regex_match_2: BeamFn = (_vm, _p, [left, right])
       }
     }
   }
-  throw new BeamError(atom("function_clause"), "no function clause matching in Regex.match?/2");
+  throw new BeamError(
+    beamMap([
+      [atom("__struct__"), atom("Elixir.FunctionClauseError")],
+      [atom("__exception__"), ATOM_TRUE],
+      [atom("message"), binaryFromString("no function clause matching in Regex.match?/2")]
+    ]),
+    "no function clause matching in Regex.match?/2"
+  );
 };
 
 export const bif_beam_js_kernel_regex_run_2: BeamFn = (_vm, _p, [regexTerm, strTerm]) => {

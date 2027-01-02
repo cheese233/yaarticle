@@ -470,25 +470,37 @@ export function bsMatchString(ctx: BsMatchState, expected: string): boolean {
   return true;
 }
 
-export function bsMatchBytes(ctx: BsMatchState, expectedBytes: number[] | Uint8Array): boolean {
-  const bits = expectedBytes.length * 8;
-  if (ctx.bitPos + bits > ctx.bitLength) return false;
-  if ((ctx.bitPos & 7) === 0) {
+export function bsMatchBytes(
+  ctx: BsMatchState,
+  expectedBytes: number[] | Uint8Array,
+  bitLen: number = expectedBytes.length * 8
+): boolean {
+  if (bitLen < 0 || ctx.bitPos + bitLen > ctx.bitLength) return false;
+  if (bitLen === 0) return true;
+  if ((ctx.bitPos & 7) === 0 && (bitLen & 7) === 0) {
     const bytePos = ctx.bitPos >> 3;
-    for (let i = 0; i < expectedBytes.length; i++) {
+    const numBytes = bitLen >> 3;
+    for (let i = 0; i < numBytes; i++) {
       if (ctx.bytes[bytePos + i] !== expectedBytes[i]) return false;
     }
-    ctx.bitPos += bits;
+    ctx.bitPos += bitLen;
     return true;
   }
-  for (let i = 0; i < expectedBytes.length; i++) {
+  const fullBytes = bitLen >> 3;
+  for (let i = 0; i < fullBytes; i++) {
     let byteVal = 0;
     for (let k = 0; k < 8; k++) {
       byteVal = (byteVal << 1) | getBit(ctx.bytes, ctx.bitPos + i * 8 + k);
     }
     if (byteVal !== expectedBytes[i]) return false;
   }
-  ctx.bitPos += bits;
+  const remBits = bitLen & 7;
+  for (let k = 0; k < remBits; k++) {
+    const gotBit = getBit(ctx.bytes, ctx.bitPos + fullBytes * 8 + k);
+    const expBit = (expectedBytes[fullBytes] >> (7 - k)) & 1;
+    if (gotBit !== expBit) return false;
+  }
+  ctx.bitPos += bitLen;
   return true;
 }
 
@@ -824,6 +836,76 @@ function typeRank(t: BeamTerm): number {
   }
 }
 
+// Exact BEAM map-key ordering (OTP 29):
+// integer < float ALWAYS (including nested inside compound keys), and -0.0 < +0.0.
+function mapKeyTypeRank(t: BeamTerm): number {
+  if (isInteger(t)) return 0;
+  if (isFloat(t)) return 1;
+  return typeRank(t) + 1;
+}
+
+export function compareMapKey(a: BeamTerm, b: BeamTerm): number {
+  const ra = mapKeyTypeRank(a);
+  const rb = mapKeyTypeRank(b);
+  if (ra !== rb) return ra < rb ? -1 : 1;
+
+  if (isInteger(a) && isInteger(b)) {
+    const ba = toBigInt(a);
+    const bb = toBigInt(b);
+    return ba < bb ? -1 : ba > bb ? 1 : 0;
+  }
+  if (isFloat(a) && isFloat(b)) {
+    if (a.value < b.value) return -1;
+    if (a.value > b.value) return 1;
+    // -0.0 < +0.0 in OTP 29 exact map key order
+    const negA = Object.is(a.value, -0);
+    const negB = Object.is(b.value, -0);
+    if (negA !== negB) return negA ? -1 : 1;
+    return 0;
+  }
+
+  const oa = a as Exclude<BeamTerm, BeamInteger | BeamFloat>;
+  const ob = b as Exclude<BeamTerm, BeamInteger | BeamFloat>;
+  switch (oa.tag) {
+    case "tuple": {
+      const bt = ob as BeamTuple;
+      if (oa.elements.length !== bt.elements.length) {
+        return oa.elements.length - bt.elements.length;
+      }
+      for (let i = 0; i < oa.elements.length; i++) {
+        const c = compareMapKey(oa.elements[i], bt.elements[i]);
+        if (c !== 0) return c;
+      }
+      return 0;
+    }
+    case "cons": {
+      const bc = ob as BeamCons;
+      const ch = compareMapKey(oa.head, bc.head);
+      if (ch !== 0) return ch;
+      return compareMapKey(oa.tail, bc.tail);
+    }
+    case "map": {
+      const bm = ob as BeamMap;
+      if (oa.entries.length !== bm.entries.length) {
+        return oa.entries.length - bm.entries.length;
+      }
+      const sa = oa.entries.toSorted(([ka], [kb]) => compareMapKey(ka, kb));
+      const sb = bm.entries.toSorted(([ka], [kb]) => compareMapKey(ka, kb));
+      for (let i = 0; i < sa.length; i++) {
+        const ck = compareMapKey(sa[i][0], sb[i][0]);
+        if (ck !== 0) return ck;
+      }
+      for (let i = 0; i < sa.length; i++) {
+        const cv = compareMapKey(sa[i][1], sb[i][1]);
+        if (cv !== 0) return cv;
+      }
+      return 0;
+    }
+    default:
+      return compareTerm(a, b);
+  }
+}
+
 export function compareTerm(a: BeamTerm, b: BeamTerm): number {
   const ra = typeRank(a);
   const rb = typeRank(b);
@@ -902,10 +984,10 @@ export function compareTerm(a: BeamTerm, b: BeamTerm): number {
       if (oa.entries.length !== bm.entries.length) {
         return oa.entries.length - bm.entries.length;
       }
-      const sa = oa.entries.toSorted(([ka], [kb]) => compareTerm(ka, kb));
-      const sb = bm.entries.toSorted(([ka], [kb]) => compareTerm(ka, kb));
+      const sa = oa.entries.toSorted(([ka], [kb]) => compareMapKey(ka, kb));
+      const sb = bm.entries.toSorted(([ka], [kb]) => compareMapKey(ka, kb));
       for (let i = 0; i < sa.length; i++) {
-        const ck = compareTerm(sa[i][0], sb[i][0]);
+        const ck = compareMapKey(sa[i][0], sb[i][0]);
         if (ck !== 0) return ck;
       }
       for (let i = 0; i < sa.length; i++) {

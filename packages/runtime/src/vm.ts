@@ -4,7 +4,10 @@ import {
   BeamTerm,
   NIL,
   atom,
-  listToArray
+  isAtom,
+  list,
+  listToArray,
+  tuple
 } from "./terms.js";
 
 export interface TailCall {
@@ -130,19 +133,32 @@ export class BeamVM {
     return this.extensions.has(name);
   }
 
+  private resolveModuleName(moduleName: string): string {
+    if (
+      moduleName === "Elixir.Kernel" &&
+      !this.modules.has("Elixir.Kernel") &&
+      this.modules.has("Elixir.BeamJS.Kernel")
+    ) {
+      return "Elixir.BeamJS.Kernel";
+    }
+    return moduleName;
+  }
+
   hasFunction(moduleName: string, fnName: string, arity: number): boolean {
-    const mod = this.modules.get(moduleName);
+    const resolved = this.resolveModuleName(moduleName);
+    const mod = this.modules.get(resolved);
     return mod ? mod.has(`${fnName}/${arity}`) : false;
   }
 
   hasExportedFunction(moduleName: string, fnName: string, arity: number): boolean {
-    const exp = this.moduleExports.get(moduleName);
+    const resolved = this.resolveModuleName(moduleName);
+    const exp = this.moduleExports.get(resolved);
     if (exp) return exp.has(`${fnName}/${arity}`);
-    return this.hasFunction(moduleName, fnName, arity);
+    return this.hasFunction(resolved, fnName, arity);
   }
 
   hasModule(moduleName: string): boolean {
-    return this.modules.has(moduleName);
+    return this.modules.has(this.resolveModuleName(moduleName));
   }
 
   loadedModules(): string[] {
@@ -168,10 +184,59 @@ export class BeamVM {
   }
 
   private lookup(moduleName: string, fnName: string, arity: number): BeamFn {
-    const mod = this.modules.get(moduleName);
+    const resolved = this.resolveModuleName(moduleName);
+    const mod = this.modules.get(resolved);
     const key = `${fnName}/${arity}`;
     const fn = mod?.get(key);
     if (!fn) {
+      if (mod && (fnName === "__info__" || fnName === "module_info")) {
+        const exp = this.moduleExports.get(resolved);
+        const keys = exp ? [...exp] : [...mod.keys()];
+        const toFAs = (listKeys: string[], stripPrefix = 0, arityDelta = 0) =>
+          list(
+            ...listKeys.map((k) => {
+              const idx = k.lastIndexOf("/");
+              return tuple(atom(k.slice(stripPrefix, idx)), Number(k.slice(idx + 1)) + arityDelta);
+            })
+          );
+        if (fnName === "__info__" && arity === 1) {
+          return (_v, _p, [what]) => {
+            if (!isAtom(what)) throw new BeamError(atom("badarg"));
+            switch (what.name) {
+              case "module": return atom(moduleName);
+              case "functions": return toFAs(keys.filter((k) => !k.startsWith("MACRO-") && k !== "__info__/1"));
+              case "macros": return toFAs(keys.filter((k) => k.startsWith("MACRO-")), 6, -1);
+              case "compile":
+              case "attributes": return NIL;
+              case "struct": return atom("nil");
+              default: throw new BeamError(atom("badarg"));
+            }
+          };
+        }
+        if (fnName === "module_info" && (arity === 0 || arity === 1)) {
+          return (_v, _p, args) => {
+            const exports = toFAs(keys);
+            if (arity === 0) {
+              return list(
+                tuple(atom("module"), atom(moduleName)),
+                tuple(atom("exports"), exports),
+                tuple(atom("attributes"), NIL),
+                tuple(atom("compile"), NIL)
+              );
+            }
+            const what = args[0];
+            if (!isAtom(what)) throw new BeamError(atom("badarg"));
+            switch (what.name) {
+              case "module": return atom(moduleName);
+              case "exports": return exports;
+              case "attributes":
+              case "compile": return NIL;
+              case "native": return atom("false");
+              default: throw new BeamError(atom("badarg"));
+            }
+          };
+        }
+      }
       throw new BeamError(
         atom("undef"),
         `Undefined BEAM function: ${moduleName}.${key}`

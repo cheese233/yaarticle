@@ -97,6 +97,23 @@ export const bif_beam_js_kernel_convert_to_charlist_1: BeamFn = (_vm, _p, [term]
   return list(...Array.from(s, (ch) => ch.codePointAt(0)!));
 };
 
+export const bif_beam_js_kernel_convert_split_words_2: BeamFn = (_vm, _p, [bin, mode]) => {
+  if (!isBinary(bin) || !isAtom(mode)) throw new BeamError(atom("badarg"));
+  const trimmed = binaryToString(bin).trim();
+  if (trimmed.length === 0) return list();
+  const words = trimmed.split(/\s+/);
+  switch (mode.name) {
+    case "s":
+      return list(...words.map(binaryFromString));
+    case "a":
+      return list(...words.map(atom));
+    case "c":
+      return list(...words.map((w) => list(...Array.from(w, (ch) => ch.codePointAt(0)!))));
+    default:
+      throw new BeamError(atom("badarg"), `invalid ~w modifier :${mode.name}`);
+  }
+};
+
 export const bif_Elixir_String_Chars_to_string_1: BeamFn = bif_beam_js_kernel_convert_to_string_1;
 export const bif_Elixir_List_Chars_to_charlist_1: BeamFn = bif_beam_js_kernel_convert_to_charlist_1;
 
@@ -106,7 +123,8 @@ export function createKernelConvertExtension(): BeamExtension {
     setup(vm: BeamVM) {
       vm.registerBifs("beam_js_kernel_convert", {
         "to_string/1": bif_beam_js_kernel_convert_to_string_1,
-        "to_charlist/1": bif_beam_js_kernel_convert_to_charlist_1
+        "to_charlist/1": bif_beam_js_kernel_convert_to_charlist_1,
+        "split_words/2": bif_beam_js_kernel_convert_split_words_2
       });
       vm.registerBifs("Elixir.String.Chars", {
         "to_string/1": bif_Elixir_String_Chars_to_string_1

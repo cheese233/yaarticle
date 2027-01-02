@@ -1,6 +1,10 @@
 import {
+  ATOM_TRUE,
   BeamTerm,
   atom,
+  beamMap,
+  binaryFromString,
+  formatTerm,
   isAtom,
   isInteger,
   isMap,
@@ -21,11 +25,21 @@ const UNIT_MS: Record<string, bigint> = {
   week: 604_800_000n
 };
 
+function argErr(msg: string): BeamError {
+  return new BeamError(
+    beamMap([
+      [atom("__struct__"), atom("Elixir.ArgumentError")],
+      [atom("__exception__"), ATOM_TRUE],
+      [atom("message"), binaryFromString(msg)]
+    ]),
+    msg
+  );
+}
+
 export const bif_beam_js_kernel_timeout_to_timeout_1: BeamFn = (_vm, _p, [input]) => {
-  // Direct timeout values: non-negative integer or :infinity
   if (isAtom(input) && input.name === "infinity") return input;
   if (isInteger(input)) {
-    if (toBigInt(input) < 0n) throw new BeamError(atom("badarg"), "timeout cannot be negative");
+    if (toBigInt(input) < 0n) throw argErr("timeout cannot be negative");
     return input;
   }
 
@@ -34,15 +48,15 @@ export const bif_beam_js_kernel_timeout_to_timeout_1: BeamFn = (_vm, _p, [input]
   if (isMap(input)) {
     const st = mapGet(input, atom("__struct__"));
     if (!st || !isAtom(st) || st.name !== "Elixir.Duration") {
-      throw new BeamError(atom("badarg"));
+      throw argErr("invalid timeout duration");
     }
     const year = mapGet(input, atom("year"));
     const month = mapGet(input, atom("month"));
     if (year !== undefined && isInteger(year) && toBigInt(year) !== 0n) {
-      throw new BeamError(atom("badarg"), "duration with non-zero year cannot be converted");
+      throw argErr("duration with a non-zero year cannot be reliably converted to timeouts");
     }
     if (month !== undefined && isInteger(month) && toBigInt(month) !== 0n) {
-      throw new BeamError(atom("badarg"), "duration with non-zero month cannot be converted");
+      throw argErr("duration with a non-zero month cannot be reliably converted to timeouts");
     }
     const sec = mapGet(input, atom("second"));
     const min = mapGet(input, atom("minute"));
@@ -55,10 +69,15 @@ export const bif_beam_js_kernel_timeout_to_timeout_1: BeamFn = (_vm, _p, [input]
     if (hr !== undefined && isInteger(hr)) total += toBigInt(hr) * UNIT_MS.hour;
     if (min !== undefined && isInteger(min)) total += toBigInt(min) * UNIT_MS.minute;
     if (sec !== undefined && isInteger(sec)) total += toBigInt(sec) * UNIT_MS.second;
-    if (micro !== undefined && isTuple(micro) && micro.elements.length === 2 && isInteger(micro.elements[0])) {
+    if (
+      micro !== undefined &&
+      isTuple(micro) &&
+      micro.elements.length === 2 &&
+      isInteger(micro.elements[0])
+    ) {
       total += toBigInt(micro.elements[0]) / 1000n;
     }
-    if (total < 0n) throw new BeamError(atom("badarg"));
+    if (total < 0n) throw argErr("timeout cannot be negative");
     return normalizeInt(total);
   }
 
@@ -66,33 +85,32 @@ export const bif_beam_js_kernel_timeout_to_timeout_1: BeamFn = (_vm, _p, [input]
   try {
     pairs = listToArray(input);
   } catch {
-    throw new BeamError(atom("badarg"));
+    throw argErr("argument error");
   }
 
   const seen = new Set<string>();
   for (const pair of pairs) {
-    if (
-      !isTuple(pair) ||
-      pair.elements.length !== 2 ||
-      !isAtom(pair.elements[0]) ||
-      !isInteger(pair.elements[1])
-    ) {
-      throw new BeamError(atom("badarg"));
+    if (!isTuple(pair) || pair.elements.length !== 2 || !isAtom(pair.elements[0])) {
+      throw argErr("argument error");
     }
     const unitName = pair.elements[0].name;
     const mult = UNIT_MS[unitName];
     if (mult === undefined) {
-      throw new BeamError(atom("badarg"), `unknown timeout unit :${unitName}`);
+      throw argErr(
+        `timeout component :${unitName} is not a valid timeout component, valid values are: :week, :day, :hour, :minute, :second, :millisecond`
+      );
     }
     if (seen.has(unitName)) {
-      throw new BeamError(atom("badarg"), `timeout component :${unitName} is duplicated`);
+      throw argErr(`timeout component :${unitName} is duplicated`);
     }
     seen.add(unitName);
-    const val = toBigInt(pair.elements[1]);
-    if (val < 0n) {
-      throw new BeamError(atom("badarg"), `timeout component :${unitName} must be non-negative`);
+    const valTerm = pair.elements[1];
+    if (!isInteger(valTerm) || toBigInt(valTerm) < 0n) {
+      throw argErr(
+        `timeout component :${unitName} must be a non-negative integer, got: ${formatTerm(valTerm)}`
+      );
     }
-    total += val * mult;
+    total += toBigInt(valTerm) * mult;
   }
 
   return normalizeInt(total);

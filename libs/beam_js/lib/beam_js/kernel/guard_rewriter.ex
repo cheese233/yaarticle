@@ -1,9 +1,10 @@
 defmodule BeamJS.Kernel.GuardRewriter do
   @moduledoc """
   Rewrites unqualified Elixir `Kernel` guard-safe BIF calls inside `when`
-  clauses into direct `:erlang.*` guard BIF calls so that `BeamJS.Kernel`
-  can export real `def` functions (100% parity with `Kernel.__info__(:functions)`)
-  while still supporting every Elixir guard expression.
+  clauses, match patterns (`++`, unary `+`/`-`, bitstring `size(...)`), and
+  function heads into direct `:erlang.*` calls so that `BeamJS.Kernel` can
+  export real `def` functions (100% parity with `Kernel.__info__(:functions)`)
+  while supporting every Elixir guard and pattern form.
   """
 
   @direct_erlang_guards MapSet.new([
@@ -64,19 +65,188 @@ defmodule BeamJS.Kernel.GuardRewriter do
   }
 
   @doc """
-  Walks an Elixir AST and rewrites guard clauses inside `when` expressions
-  (function heads, `case`, `fn`, `receive`, `try`, `with`, `for`).
+  Rewrites a function/macro head (`def foo(pat1, pat2) when guard`) so pattern
+  arguments and guard expressions compile cleanly under `BeamJS.Kernel`.
+  """
+  def rewrite_head({:when, meta, args}) when is_list(args) and length(args) >= 2 do
+    {init, [guard]} = Enum.split(args, -1)
+    rewritten_init = Enum.map(init, &rewrite_head_call/1)
+    {:when, meta, rewritten_init ++ [rewrite_guard(guard)]}
+  end
+
+  def rewrite_head(call), do: rewrite_head_call(call)
+
+  defp rewrite_head_call({name, meta, args}) when is_atom(name) and is_list(args) do
+    {name, meta, Enum.map(args, &rewrite_param/1)}
+  end
+
+  defp rewrite_head_call(other), do: other
+
+  defp rewrite_param({:\\, meta, [pat, default_expr]}) do
+    {:\\, meta, [rewrite_pattern(pat), rewrite_ast(default_expr)]}
+  end
+
+  defp rewrite_param(pat), do: rewrite_pattern(pat)
+
+  @doc """
+  Walks an Elixir AST and rewrites:
+    * `when` guard expressions
+    * match patterns on the LHS of `=`, `<-`, and `->` clauses
+    * bitstring `size(...)` specifiers everywhere
   """
   def rewrite_ast(ast) do
-    Macro.prewalk(ast, fn
-      {:when, meta, args} when is_list(args) and length(args) >= 2 ->
-        {init, [guard]} = Enum.split(args, -1)
-        {:when, meta, init ++ [rewrite_guard(guard)]}
-
-      other ->
-        other
-    end)
+    do_rewrite_ast(ast)
   end
+
+  # Clause arrow: `pattern -> body` (and `pattern when guard -> body`, including 0-arg `fn () when g -> ... end`)
+  defp do_rewrite_ast({:->, meta, [lhs_list, rhs]}) when is_list(lhs_list) do
+    rewritten_lhs =
+      Enum.map(lhs_list, fn
+        {:when, wm, wargs} when is_list(wargs) and length(wargs) >= 1 ->
+          {pats, [guard]} = Enum.split(wargs, -1)
+          {:when, wm, Enum.map(pats, &rewrite_pattern/1) ++ [rewrite_guard(guard)]}
+
+        pat ->
+          rewrite_pattern(pat)
+      end)
+
+    {:->, meta, [rewritten_lhs, do_rewrite_ast(rhs)]}
+  end
+
+  # Standalone `when` (e.g. inside `defguard` or `match?/2` pattern)
+  defp do_rewrite_ast({:when, meta, args}) when is_list(args) and length(args) >= 2 do
+    {init, [guard]} = Enum.split(args, -1)
+    {:when, meta, Enum.map(init, &rewrite_pattern/1) ++ [rewrite_guard(guard)]}
+  end
+
+  # Match expression `lhs = rhs`
+  defp do_rewrite_ast({:=, meta, [lhs, rhs]}) do
+    {:=, meta, [rewrite_pattern(lhs), do_rewrite_ast(rhs)]}
+  end
+
+  # Generator `lhs <- rhs` (used in `with` and `for`)
+  defp do_rewrite_ast({:<-, meta, [lhs, rhs]}) do
+    {:<-, meta, [rewrite_pattern(lhs), do_rewrite_ast(rhs)]}
+  end
+
+  # Bitstring construction/expression `<<...>>`
+  defp do_rewrite_ast({:<<>>, meta, segs}) when is_list(segs) do
+    {:<<>>, meta, Enum.map(segs, &rewrite_bitstring_expr_seg/1)}
+  end
+
+  defp do_rewrite_ast({form, meta, args}) when is_list(args) do
+    {do_rewrite_ast(form), meta, Enum.map(args, &do_rewrite_ast/1)}
+  end
+
+  defp do_rewrite_ast({a, b}) do
+    {do_rewrite_ast(a), do_rewrite_ast(b)}
+  end
+
+  defp do_rewrite_ast(list) when is_list(list) do
+    Enum.map(list, &do_rewrite_ast/1)
+  end
+
+  defp do_rewrite_ast(other), do: other
+
+  @doc """
+  Rewrites a match pattern AST so `++`, unary `+`/`-`, and bitstring `size(...)`
+  compile cleanly under `BeamJS.Kernel`.
+  """
+  def rewrite_pattern({:^, meta, [inner]}) do
+    # Pinned expression is evaluated, not a pattern
+    {:^, meta, [do_rewrite_ast(inner)]}
+  end
+
+  def rewrite_pattern({:++, meta, [left, right]}) do
+    {{:., meta, [Kernel, :++]}, meta, [rewrite_pattern(left), rewrite_pattern(right)]}
+  end
+
+  def rewrite_pattern({:+, meta, [arg]}) do
+    {{:., meta, [Kernel, :+]}, meta, [rewrite_pattern(arg)]}
+  end
+
+  def rewrite_pattern({:-, meta, [arg]}) do
+    {{:., meta, [Kernel, :-]}, meta, [rewrite_pattern(arg)]}
+  end
+
+  def rewrite_pattern({:=, meta, [left, right]}) do
+    {:=, meta, [rewrite_pattern(left), rewrite_pattern(right)]}
+  end
+
+  def rewrite_pattern({:when, meta, args}) when is_list(args) and length(args) >= 2 do
+    {pats, [guard]} = Enum.split(args, -1)
+    {:when, meta, Enum.map(pats, &rewrite_pattern/1) ++ [rewrite_guard(guard)]}
+  end
+
+  def rewrite_pattern({:<<>>, meta, segs}) when is_list(segs) do
+    {:<<>>, meta, Enum.map(segs, &rewrite_bitstring_pat_seg/1)}
+  end
+
+  def rewrite_pattern({:%{}, meta, kvs}) when is_list(kvs) do
+    rewritten_kvs =
+      Enum.map(kvs, fn
+        {k, v} -> {do_rewrite_ast(k), rewrite_pattern(v)}
+        other -> rewrite_pattern(other)
+      end)
+
+    {:%{}, meta, rewritten_kvs}
+  end
+
+  def rewrite_pattern({:%, meta, [struct_mod, map_ast]}) do
+    {:%, meta, [struct_mod, rewrite_pattern(map_ast)]}
+  end
+
+  def rewrite_pattern({:{}, meta, elems}) when is_list(elems) do
+    {:{}, meta, Enum.map(elems, &rewrite_pattern/1)}
+  end
+
+  def rewrite_pattern({:|, meta, [head, tail]}) do
+    {:|, meta, [rewrite_pattern(head), rewrite_pattern(tail)]}
+  end
+
+  def rewrite_pattern({:<>, meta, [left, right]}) do
+    {:<>, meta, [rewrite_pattern(left), rewrite_pattern(right)]}
+  end
+
+  def rewrite_pattern({a, b}) do
+    {rewrite_pattern(a), rewrite_pattern(b)}
+  end
+
+  def rewrite_pattern(list) when is_list(list) do
+    Enum.map(list, &rewrite_pattern/1)
+  end
+
+  def rewrite_pattern(other), do: other
+
+  defp rewrite_bitstring_pat_seg({:"::", meta, [val, spec]}) do
+    {:"::", meta, [rewrite_pattern(val), rewrite_bitstring_spec(spec)]}
+  end
+
+  defp rewrite_bitstring_pat_seg(seg), do: rewrite_pattern(seg)
+
+  defp rewrite_bitstring_expr_seg({:"::", meta, [val, spec]}) do
+    {:"::", meta, [do_rewrite_ast(val), rewrite_bitstring_spec(spec)]}
+  end
+
+  defp rewrite_bitstring_expr_seg(seg), do: do_rewrite_ast(seg)
+
+  defp rewrite_bitstring_spec({:-, meta, [left, right]}) do
+    {:-, meta, [rewrite_bitstring_spec(left), rewrite_bitstring_spec(right)]}
+  end
+
+  defp rewrite_bitstring_spec({:size, meta, [expr]}) do
+    {:size, meta, [rewrite_guard(expr)]}
+  end
+
+  defp rewrite_bitstring_spec({:unit, meta, [expr]}) do
+    {:unit, meta, [rewrite_guard(expr)]}
+  end
+
+  defp rewrite_bitstring_spec({:*, meta, [a, b]}) do
+    {:*, meta, [rewrite_guard(a), rewrite_guard(b)]}
+  end
+
+  defp rewrite_bitstring_spec(other), do: other
 
   @doc """
   Rewrites a single guard expression AST so all Kernel guard calls become

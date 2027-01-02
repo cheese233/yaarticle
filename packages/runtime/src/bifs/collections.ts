@@ -165,13 +165,13 @@ export const bif_erlang_tuple_to_list_1: BeamFn = (_vm, _p, [t]) => {
 };
 
 export const bif_erlang_map_size_1: BeamFn = (_vm, _p, [m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return m.entries.length;
 };
 
 export const bif_erlang_map_get_2: BeamFn = (_vm, _p, [k, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   const v = mapGet(m, k);
-  if (v === undefined) throw new BeamError(tuple(atom("badkey"), k));
+  if (v === undefined) throw new BeamError(tuple(atom("badkey"), k, m));
   return v;
 };

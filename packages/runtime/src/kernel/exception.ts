@@ -9,8 +9,11 @@ import {
   formatTerm,
   isAtom,
   isBinary,
+  isCons,
   isMap,
+  isNil,
   isTuple,
+  listToArray,
   mapGet,
   tuple
 } from "../terms.js";
@@ -24,7 +27,7 @@ function makeExStruct(modName: string, fields: Array<[string, BeamTerm]>): BeamT
   ]);
 }
 
-function normalizeErrorReason(reason: BeamTerm): BeamTerm {
+function normalizeErrorReason(reason: BeamTerm, errMessage?: string): BeamTerm {
   if (isMap(reason) && mapGet(reason, atom("__exception__")) === ATOM_TRUE) {
     return reason;
   }
@@ -34,26 +37,33 @@ function normalizeErrorReason(reason: BeamTerm): BeamTerm {
         return makeExStruct("Elixir.ArithmeticError", [
           ["message", binaryFromString("bad argument in arithmetic expression")]
         ]);
-      case "badarg":
-        return makeExStruct("Elixir.ArgumentError", [
-          ["message", binaryFromString("argument error")]
-        ]);
-      case "function_clause":
+      case "badarg": {
+        const msg =
+          errMessage && !errMessage.startsWith("BEAM ") ? errMessage : "argument error";
+        return makeExStruct("Elixir.ArgumentError", [["message", binaryFromString(msg)]]);
+      }
+      case "function_clause": {
+        const msg =
+          errMessage && errMessage.includes("no function clause")
+            ? errMessage
+            : "no function clause matching";
         return makeExStruct("Elixir.FunctionClauseError", [
           ["module", ATOM_NIL],
           ["function", ATOM_NIL],
           ["arity", ATOM_NIL],
           ["kind", ATOM_NIL],
           ["args", ATOM_NIL],
-          ["clauses", ATOM_NIL]
+          ["clauses", ATOM_NIL],
+          ["message", binaryFromString(msg)]
         ]);
+      }
       case "undef":
         return makeExStruct("Elixir.UndefinedFunctionError", [
           ["module", ATOM_NIL],
           ["function", ATOM_NIL],
           ["arity", ATOM_NIL],
           ["reason", ATOM_NIL],
-          ["message", ATOM_NIL]
+          ["message", errMessage ? binaryFromString(errMessage) : ATOM_NIL]
         ]);
       case "cond_clause":
       case "if_clause":
@@ -63,9 +73,12 @@ function normalizeErrorReason(reason: BeamTerm): BeamTerm {
       case "badmap":
         return makeExStruct("Elixir.BadMapError", [["term", ATOM_NIL]]);
       case "badstruct":
-        return makeExStruct("Elixir.BadStructError", [["struct", ATOM_NIL], ["term", ATOM_NIL]]);
+        return makeExStruct("Elixir.BadStructError", [
+          ["struct", ATOM_NIL],
+          ["term", ATOM_NIL]
+        ]);
       case "noproc":
-        return makeExStruct("Elixir.ErlangError", [["original", reason]]);
+      case "timeout_value":
       default:
         return makeExStruct("Elixir.ErlangError", [["original", reason]]);
     }
@@ -94,14 +107,76 @@ function normalizeErrorReason(reason: BeamTerm): BeamTerm {
       case "badfun":
         return makeExStruct("Elixir.BadFunctionError", [["term", val]]);
       case "badarity":
-        return makeExStruct("Elixir.BadArityError", [["function", val], ["args", ATOM_NIL]]);
+        return makeExStruct("Elixir.BadArityError", [
+          ["function", val],
+          ["args", ATOM_NIL]
+        ]);
+      case "badbool":
+        return makeExStruct("Elixir.BadBooleanError", [
+          ["operator", val],
+          ["term", reason.elements[2] ?? ATOM_NIL]
+        ]);
       case "badboolean":
-        return makeExStruct("Elixir.BadBooleanError", [["term", val], ["operator", ATOM_NIL]]);
+        return makeExStruct("Elixir.BadBooleanError", [
+          ["term", val],
+          ["operator", reason.elements[2] ?? ATOM_NIL]
+        ]);
       default:
         return makeExStruct("Elixir.ErlangError", [["original", reason]]);
     }
   }
   return makeExStruct("Elixir.ErlangError", [["original", reason]]);
+}
+
+function formatExceptionMessage(ex: BeamTerm): string {
+  if (!isMap(ex)) return formatTerm(ex);
+  const msg = mapGet(ex, atom("message"));
+  if (msg && isBinary(msg)) return binaryToString(msg);
+  const st = mapGet(ex, atom("__struct__"));
+  if (!st || !isAtom(st)) return formatTerm(ex);
+  switch (st.name) {
+    case "Elixir.KeyError": {
+      const k = mapGet(ex, atom("key"));
+      const t = mapGet(ex, atom("term"));
+      return `key ${k !== undefined ? formatTerm(k) : "nil"} not found in: ${t !== undefined ? formatTerm(t) : "nil"}`;
+    }
+    case "Elixir.BadMapError": {
+      const t = mapGet(ex, atom("term"));
+      return `expected a map, got: ${t !== undefined ? formatTerm(t) : "nil"}`;
+    }
+    case "Elixir.BadBooleanError": {
+      const op = mapGet(ex, atom("operator"));
+      const t = mapGet(ex, atom("term"));
+      const opName = op && isAtom(op) ? op.name : "boolean";
+      return `expected a boolean on left-side of "${opName}", got: ${t !== undefined ? formatTerm(t) : "nil"}`;
+    }
+    case "Elixir.MatchError": {
+      const t = mapGet(ex, atom("term"));
+      return `no match of right hand side value: ${t !== undefined ? formatTerm(t) : "nil"}`;
+    }
+    case "Elixir.CaseClauseError": {
+      const t = mapGet(ex, atom("term"));
+      return `no case clause matching: ${t !== undefined ? formatTerm(t) : "nil"}`;
+    }
+    case "Elixir.WithClauseError": {
+      const t = mapGet(ex, atom("term"));
+      return `no with clause matching:\n\n    ${t !== undefined ? formatTerm(t) : "nil"}\n`;
+    }
+    case "Elixir.TryClauseError": {
+      const t = mapGet(ex, atom("term"));
+      return `no try clause matching: ${t !== undefined ? formatTerm(t) : "nil"}`;
+    }
+    case "Elixir.BadFunctionError": {
+      const t = mapGet(ex, atom("term"));
+      return `expected a function, got: ${t !== undefined ? formatTerm(t) : "nil"}`;
+    }
+    case "Elixir.ErlangError": {
+      const orig = mapGet(ex, atom("original"));
+      return `Erlang error: ${orig !== undefined ? formatTerm(orig) : "unknown"}`;
+    }
+    default:
+      return st.name;
+  }
 }
 
 export const bif_beam_js_kernel_exception_build_2: BeamFn = async (
@@ -113,8 +188,28 @@ export const bif_beam_js_kernel_exception_build_2: BeamFn = async (
     if (vm.hasFunction(modOrVal.name, "exception", 1)) {
       return vm.call(proc, modOrVal.name, "exception", 1, [attrs]);
     }
-    const msg = isBinary(attrs) ? attrs : binaryFromString(formatTerm(attrs));
-    return makeExStruct(modOrVal.name, [["message", msg]]);
+    if (isBinary(attrs)) {
+      return makeExStruct(modOrVal.name, [["message", attrs]]);
+    }
+    if (isCons(attrs) || isNil(attrs)) {
+      const fields: Array<[string, BeamTerm]> = [];
+      let hasMsg = false;
+      try {
+        for (const item of listToArray(attrs)) {
+          if (isTuple(item) && item.elements.length === 2 && isAtom(item.elements[0])) {
+            if (item.elements[0].name === "message") hasMsg = true;
+            fields.push([item.elements[0].name, item.elements[1]]);
+          }
+        }
+      } catch {
+        // fallback below
+      }
+      if (!hasMsg) {
+        fields.push(["message", binaryFromString(formatTerm(attrs))]);
+      }
+      return makeExStruct(modOrVal.name, fields);
+    }
+    return makeExStruct(modOrVal.name, [["message", binaryFromString(formatTerm(attrs))]]);
   }
   if (isBinary(modOrVal)) {
     return makeExStruct("Elixir.RuntimeError", [["message", modOrVal]]);
@@ -131,21 +226,16 @@ export const bif_beam_js_kernel_exception_dbg_3: BeamFn = (_vm, _p, [val, label,
   return val;
 };
 
-export const bif_Elixir_Exception_normalize_3: BeamFn = (_vm, _p, [kind, reason, _stack]) => {
+export const bif_Elixir_Exception_normalize_3: BeamFn = (_vm, _p, [kind, reason, stack]) => {
   if (isAtom(kind) && kind.name === "error") {
-    return normalizeErrorReason(reason);
+    const errMsg = stack instanceof BeamError ? stack.message : undefined;
+    return normalizeErrorReason(reason, errMsg);
   }
   return reason;
 };
 
 export const bif_Elixir_Exception_message_1: BeamFn = (_vm, _p, [ex]) => {
-  if (isMap(ex)) {
-    const msg = mapGet(ex, atom("message"));
-    if (msg && isBinary(msg)) return msg;
-    const st = mapGet(ex, atom("__struct__"));
-    return binaryFromString(st && isAtom(st) ? st.name : formatTerm(ex));
-  }
-  return binaryFromString(formatTerm(ex));
+  return binaryFromString(formatExceptionMessage(ex));
 };
 
 export const bif_elixir_erl_pass_no_parens_remote_2: BeamFn = async (vm, proc, [target, field]) => {
@@ -165,6 +255,8 @@ export const bif_elixir_erl_pass_no_parens_remote_2: BeamFn = async (vm, proc, [
   return tuple(atom("error"), tuple(atom("badmap"), target));
 };
 
+export const bif_elixir_erl_pass_parens_map_field_2: BeamFn = (_vm, _p, [_key, val]) => val;
+
 export function createKernelExceptionExtension(): BeamExtension {
   return {
     name: "@beam-vm/runtime:kernel-exception",
@@ -178,7 +270,8 @@ export function createKernelExceptionExtension(): BeamExtension {
         "message/1": bif_Elixir_Exception_message_1
       });
       vm.registerBifs("elixir_erl_pass", {
-        "no_parens_remote/2": bif_elixir_erl_pass_no_parens_remote_2
+        "no_parens_remote/2": bif_elixir_erl_pass_no_parens_remote_2,
+        "parens_map_field/2": bif_elixir_erl_pass_parens_map_field_2
       });
     }
   };

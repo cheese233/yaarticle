@@ -7,7 +7,7 @@ defmodule BeamJS.TestSupport.BeamExUnit do
   alias BeamJS.Kernel.GuardRewriter
 
   defmacro assert({:=, _, [pattern, expr]}) do
-    pattern = GuardRewriter.rewrite_ast(pattern)
+    pattern = GuardRewriter.rewrite_pattern(pattern)
     expr = GuardRewriter.rewrite_ast(expr)
 
     quote do
@@ -97,9 +97,25 @@ defmodule BeamJS.TestSupport.BeamExUnit do
     end
   end
 
-  defmacro assert_raise(exception_mod, _msg_or_regex, fun) do
+  defmacro assert_raise(exception_mod, msg_or_regex, fun) do
     quote do
-      BeamJS.TestSupport.BeamExUnit.assert_raise(unquote(exception_mod), unquote(fun))
+      __ex = BeamJS.TestSupport.BeamExUnit.assert_raise(unquote(exception_mod), unquote(fun))
+      __actual_msg = Exception.message(__ex)
+      __expected = unquote(msg_or_regex)
+
+      __ok =
+        case :erlang.is_binary(__expected) do
+          true ->
+            :erlang."=:="(__actual_msg, __expected)
+
+          false ->
+            :beam_js_kernel_regex.match(__actual_msg, __expected)
+        end
+
+      case __ok do
+        true -> __ex
+        false -> :erlang.error({:wrong_exception_message, __expected, __actual_msg})
+      end
     end
   end
 

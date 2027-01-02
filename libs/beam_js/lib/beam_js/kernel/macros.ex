@@ -59,7 +59,7 @@ defmodule BeamJS.Kernel.Macros do
         case unquote(left) do
           true -> unquote(right)
           false -> false
-          other -> :erlang.error({:badboolean, other})
+          other -> :erlang.error({:badbool, :and, other})
         end
       end
     end
@@ -78,63 +78,92 @@ defmodule BeamJS.Kernel.Macros do
         case unquote(left) do
           true -> true
           false -> unquote(right)
-          other -> :erlang.error({:badboolean, other})
+          other -> :erlang.error({:badbool, :or, other})
         end
       end
     end
   end
 
-  def expand_range(first, last) do
-    if is_integer(first) and is_integer(last) do
-      step = if first <= last, do: 1, else: -1
-
-      quote do
-        %{__struct__: Range, first: unquote(first), last: unquote(last), step: unquote(step)}
-      end
-    else
-      quote do
-        __f = unquote(first)
-        __l = unquote(last)
-
-        case :erlang.andalso(:erlang.is_integer(__f), :erlang.is_integer(__l)) do
-          true ->
-            __s =
-              case :erlang."=<"(__f, __l) do
-                true -> 1
-                false -> -1
-              end
-
-            %{__struct__: Range, first: __f, last: __l, step: __s}
-
-          false ->
-            :erlang.error(:badarg)
+  def expand_range(first, last, caller) do
+    cond do
+      caller.context in [:match, :guard] ->
+        quote do
+          %{__struct__: Range, first: unquote(first), last: unquote(last)}
         end
-      end
+
+      is_integer(first) and is_integer(last) ->
+        step = if first <= last, do: 1, else: -1
+
+        quote do
+          %{__struct__: Range, first: unquote(first), last: unquote(last), step: unquote(step)}
+        end
+
+      true ->
+        quote do
+          __f = unquote(first)
+          __l = unquote(last)
+
+          case :erlang.andalso(:erlang.is_integer(__f), :erlang.is_integer(__l)) do
+            true ->
+              __s =
+                case :erlang."=<"(__f, __l) do
+                  true -> 1
+                  false -> -1
+                end
+
+              %{__struct__: Range, first: __f, last: __l, step: __s}
+
+            false ->
+              :erlang.error(%{
+                __struct__: ArgumentError,
+                __exception__: true,
+                message:
+                  <<"ranges (first..last) expect both sides to be integers, got: ",
+                    :beam_js_kernel_inspect.inspect(__f)::binary, "..",
+                    :beam_js_kernel_inspect.inspect(__l)::binary>>
+              })
+          end
+        end
     end
   end
 
-  def expand_range_step(first, last, step) do
-    if is_integer(first) and is_integer(last) and is_integer(step) and step != 0 do
-      quote do
-        %{__struct__: Range, first: unquote(first), last: unquote(last), step: unquote(step)}
-      end
-    else
-      quote do
-        __f = unquote(first)
-        __l = unquote(last)
-        __s = unquote(step)
-
-        case :erlang.andalso(
-               :erlang.andalso(:erlang.is_integer(__f), :erlang.is_integer(__l)),
-               :erlang.andalso(:erlang.is_integer(__s), :erlang."=/="(__s, 0))
-             ) do
-          true ->
-            %{__struct__: Range, first: __f, last: __l, step: __s}
-
-          false ->
-            :erlang.error(:badarg)
+  def expand_range_step(first, last, step, caller) do
+    cond do
+      caller.context in [:match, :guard] ->
+        quote do
+          %{__struct__: Range, first: unquote(first), last: unquote(last), step: unquote(step)}
         end
-      end
+
+      is_integer(first) and is_integer(last) and is_integer(step) and step != 0 ->
+        quote do
+          %{__struct__: Range, first: unquote(first), last: unquote(last), step: unquote(step)}
+        end
+
+      true ->
+        quote do
+          __f = unquote(first)
+          __l = unquote(last)
+          __s = unquote(step)
+
+          case :erlang.andalso(
+                 :erlang.andalso(:erlang.is_integer(__f), :erlang.is_integer(__l)),
+                 :erlang.andalso(:erlang.is_integer(__s), :erlang."=/="(__s, 0))
+               ) do
+            true ->
+              %{__struct__: Range, first: __f, last: __l, step: __s}
+
+            false ->
+              :erlang.error(%{
+                __struct__: ArgumentError,
+                __exception__: true,
+                message:
+                  <<"ranges (first..last//step) expect both sides to be integers and step to be a non-zero integer, got: ",
+                    :beam_js_kernel_inspect.inspect(__f)::binary, "..",
+                    :beam_js_kernel_inspect.inspect(__l)::binary, "//",
+                    :beam_js_kernel_inspect.inspect(__s)::binary>>
+              })
+          end
+        end
     end
   end
 
@@ -207,11 +236,12 @@ defmodule BeamJS.Kernel.Macros do
       end
     else
       quote generated: true do
+        __t = unquote(term)
         __n = unquote(name)
 
         case :erlang.is_atom(__n) do
           true ->
-            case unquote(term) do
+            case __t do
               %{__struct__: ^__n} -> true
               _ -> false
             end
@@ -303,11 +333,12 @@ defmodule BeamJS.Kernel.Macros do
       end
     else
       quote generated: true do
+        __t = unquote(term)
         __n = unquote(name)
 
         case :erlang.is_atom(__n) do
           true ->
-            case unquote(term) do
+            case __t do
               %{__struct__: ^__n, __exception__: true} -> true
               _ -> false
             end

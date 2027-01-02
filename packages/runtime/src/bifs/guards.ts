@@ -19,7 +19,8 @@ import {
   isRef,
   isTuple,
   mapHasKey,
-  toBigInt
+  toBigInt,
+  tuple
 } from "../terms.js";
 import { BeamError, BeamFn } from "../vm.js";
 
@@ -48,7 +49,7 @@ export const bif_erlang_is_bitstring_1: BeamFn = (_vm, _p, [a]) => boolAtom(isBi
 export const bif_erlang_is_map_1: BeamFn = (_vm, _p, [a]) => boolAtom(isMap(a));
 
 export const bif_erlang_is_map_key_2: BeamFn = (_vm, _p, [k, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return boolAtom(mapHasKey(m, k));
 };
 

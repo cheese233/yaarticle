@@ -50,30 +50,16 @@ defmodule BeamJS.Kernel.Sigils do
   def expand_words({:<<>>, meta, pieces}, modifiers, unescape?) when is_list(pieces) do
     str_ast = expand_string({:<<>>, meta, pieces}, modifiers, unescape?)
 
-    case modifiers do
-      mod when mod in [[], ~c"s"] ->
-        quote do
-          :binary.split(:string.trim(unquote(str_ast)), " ", [:global])
-        end
+    mode =
+      case modifiers do
+        mod when mod in [[], ~c"s"] -> :s
+        ~c"a" -> :a
+        ~c"c" -> :c
+        other -> raise ArgumentError, "modifier must be one of: s, a, c, got: #{inspect(other)}"
+      end
 
-      ~c"a" ->
-        quote do
-          :lists.map(
-            fn w -> :erlang.binary_to_atom(w, :utf8) end,
-            :binary.split(:string.trim(unquote(str_ast)), " ", [:global])
-          )
-        end
-
-      ~c"c" ->
-        quote do
-          :lists.map(
-            fn w -> :beam_js_kernel_convert.to_charlist(w) end,
-            :binary.split(:string.trim(unquote(str_ast)), " ", [:global])
-          )
-        end
-
-      other ->
-        raise ArgumentError, "modifier must be one of: s, a, c, got: #{inspect(other)}"
+    quote do
+      :beam_js_kernel_convert.split_words(unquote(str_ast), unquote(mode))
     end
   end
 

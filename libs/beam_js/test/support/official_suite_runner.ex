@@ -92,12 +92,19 @@ defmodule BeamJS.TestSupport.OfficialSuiteRunner do
 
     {mod_name, sibling_mods, helpers, raw_tests} = extract_module(ast)
 
-    {runnable, skipped} =
-      Enum.split_with(raw_tests, fn {_name, body} -> runnable_body?(body) end)
+    # Identify sibling runtime functions (def/defp) whose bodies call host-only stdlib modules
+    # (e.g. Enum.map inside a helper module), so tests invoking them are categorized as host-only.
+    host_only_sibling_funs = collect_host_only_sibling_funs(sibling_mods)
 
-    # Filter helper items and sibling helper modules to pure BeamJS-compatible code
+    {runnable, skipped} =
+      Enum.split_with(raw_tests, fn {_name, body} ->
+        runnable_body?(body, host_only_sibling_funs)
+      end)
+
+    # Filter helper items to pure BeamJS-compatible code; sibling helper modules compile
+    # their top-level compile-time statements on the host compiler (e.g. defoverridable).
     safe_helpers = Enum.filter(helpers, &runnable_helper?/1)
-    safe_siblings = Enum.filter(sibling_mods, &runnable_helper?/1)
+    safe_siblings = sibling_mods
 
     target_mod =
       Module.concat([BeamJS.Official119, mod_name])
@@ -192,13 +199,31 @@ defmodule BeamJS.TestSupport.OfficialSuiteRunner do
           {res, _diags} = Code.with_diagnostics([log: false], fn -> Code.compile_quoted(wrapped) end)
           res
         rescue
-          _ -> []
+          _ -> compile_sibling_standard(alias_ast, body)
         catch
-          _, _ -> []
+          _, _ -> compile_sibling_standard(alias_ast, body)
         end
       end)
     after
       Code.put_compiler_option(:ignore_module_conflict, prev)
+    end
+  end
+
+  defp compile_sibling_standard(alias_ast, body) do
+    raw =
+      quote do
+        defmodule unquote(alias_ast) do
+          unquote(body)
+        end
+      end
+
+    try do
+      {res, _diags} = Code.with_diagnostics([log: false], fn -> Code.compile_quoted(raw) end)
+      res
+    rescue
+      _ -> []
+    catch
+      _, _ -> []
     end
   end
 
@@ -236,36 +261,64 @@ defmodule BeamJS.TestSupport.OfficialSuiteRunner do
   end
 
   defp runnable_helper?({:defmodule, _, [_name, [do: body]]}) do
-    not uses_host_only?(body)
+    not uses_host_only?(body, allow_quote: true)
   end
 
   defp runnable_helper?(ast) do
-    not uses_host_only?(ast)
+    not uses_host_only?(ast, allow_quote: true)
   end
 
-  defp runnable_body?(body) do
-    not uses_host_only?(body)
+  defp runnable_body?(body, host_only_sibling_funs) do
+    not uses_host_only?(body, allow_quote: false, host_only_funs: host_only_sibling_funs)
   end
 
-  defp uses_host_only?(ast) do
+  defp collect_host_only_sibling_funs(siblings) do
+    Enum.reduce(siblings, MapSet.new(), fn {:defmodule, _, [{:__aliases__, _, parts}, [do: body]]}, acc ->
+      mod = Module.concat(parts)
+      short = Module.concat([List.last(parts)])
+      stmts = case body do {:__block__, _, s} -> s; s -> [s] end
+
+      Enum.reduce(stmts, acc, fn
+        {:def, _, [head, [do: fn_body]]}, inner ->
+          fn_name = extract_def_name(head)
+          if fn_name && uses_host_only?(fn_body, allow_quote: false) do
+            inner |> MapSet.put({mod, fn_name}) |> MapSet.put({short, fn_name})
+          else
+            inner
+          end
+
+        _, inner ->
+          inner
+      end)
+    end)
+  end
+
+  defp extract_def_name({:when, _, [head | _]}), do: extract_def_name(head)
+  defp extract_def_name({name, _, _}) when is_atom(name), do: name
+  defp extract_def_name(_), do: nil
+
+  defp uses_host_only?(ast, opts) do
+    allow_quote = Keyword.get(opts, :allow_quote, false)
+    host_only_funs = Keyword.get(opts, :host_only_funs, MapSet.new())
+
     {_ast, found} =
       Macro.prewalk(ast, false, fn
         node, true ->
           {node, true}
 
-        # Remote calls to Elixir stdlib / host modules
-        {{:., _, [{:__aliases__, _, parts}, _fun]}, _, _args} = node, false ->
+        # Remote calls to Elixir stdlib / host modules (Kernel.* is supported via BeamJS.Kernel bridge!)
+        {{:., _, [{:__aliases__, _, parts}, fun]}, _, _args} = node, false ->
           mod = Module.concat(parts)
           top = Module.concat([hd(parts)])
 
           {node,
            MapSet.member?(@host_only_modules, mod) or MapSet.member?(@host_only_modules, top) or
-             parts == [:Kernel]}
+             MapSet.member?(host_only_funs, {mod, fun})}
 
         {{:., _, [mod, _fun]}, _, _args} = node, false when is_atom(mod) ->
           {node, MapSet.member?(@host_only_modules, mod)}
 
-        # Structs from host stdlib modules (except Range, Regex, Date, Time, NaiveDateTime, DateTime, RuntimeError, ArgumentError, ArithmeticError, MatchError, KeyError, CaseClauseError, CondClauseError, FunctionClauseError, UndefinedFunctionError, BadMapError, BadArityError, BadFunctionError, BadBooleanError, TryClauseError, WithClauseError, ErlangError)
+        # Structs from host stdlib modules
         {:%, _, [{:__aliases__, _, parts}, _]} = node, false ->
           mod = Module.concat(parts)
 
@@ -310,7 +363,14 @@ defmodule BeamJS.TestSupport.OfficialSuiteRunner do
 
         # Direct host-only macro/function calls
         {name, _, _args} = node, false when is_atom(name) ->
-          {node, MapSet.member?(@host_only_calls, name)}
+          blocked =
+            if allow_quote and name == :quote do
+              false
+            else
+              MapSet.member?(@host_only_calls, name)
+            end
+
+          {node, blocked}
 
         # Skip __ENV__.line-sensitive tests (line numbers shift when extracted)
         {{:., _, [{:__ENV__, _, _}, _]}, _, _} = node, false ->
@@ -370,12 +430,18 @@ defmodule BeamJS.TestSupport.OfficialSuiteRunner do
   defp build_module_ast(mod_name, helpers, tests) do
     test_defs =
       Enum.map(tests, fn {fn_name, _label, body} ->
-        quote do
-          def unquote(fn_name)() do
-            unquote(body)
-            :ok
-          end
-        end
+        {:def, [],
+         [
+           {fn_name, [], []},
+           [
+             do:
+               {:__block__, [],
+                [
+                  body,
+                  :ok
+                ]}
+           ]
+         ]}
       end)
 
     quote do

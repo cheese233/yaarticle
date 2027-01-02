@@ -4,7 +4,6 @@ import {
   BeamTerm,
   NIL,
   atom,
-  beamMap,
   binary,
   bitSize,
   bitstring,
@@ -105,27 +104,37 @@ export const bif_Elixir_Enum_reverse_2: BeamFn = (_vm, _p, [enumerable, tail]) =
 export const bif_Elixir_Collectable_into_1: BeamFn = (vm, _proc, [collectable]) => {
   if (isList(collectable)) {
     const id = "__collect_list";
-    if (!vm.hasFunction("__beam_collectable__", id, 2)) {
-      vm.registerBif("__beam_collectable__", id, 2, (_v, _p, [acc, cmd]) => {
-        if (isTuple(cmd) && cmd.elements.length === 2 && isAtom(cmd.elements[0]) && cmd.elements[0].name === "cont") {
+    if (!vm.hasFunction("__beam_collectable__", id, 3)) {
+      vm.registerBif("__beam_collectable__", id, 3, (_v, _p, [acc, cmd, origCollectable]) => {
+        if (
+          isTuple(cmd) &&
+          cmd.elements.length === 2 &&
+          isAtom(cmd.elements[0]) &&
+          cmd.elements[0].name === "cont"
+        ) {
           return cons(cmd.elements[1], acc);
         }
         if (isAtom(cmd) && cmd.name === "done") {
-          const prefix = listToArray(collectable);
+          const prefix = listToArray(origCollectable);
           const rev = listToArray(acc).toReversed();
           return list(...prefix, ...rev);
         }
         return atom("ok");
       });
     }
-    return tuple(NIL, makeFun("__beam_collectable__", id, 2));
+    return tuple(NIL, makeFun("__beam_collectable__", id, 2, [collectable]));
   }
 
   if (isMap(collectable)) {
     const id = "__collect_map";
     if (!vm.hasFunction("__beam_collectable__", id, 2)) {
       vm.registerBif("__beam_collectable__", id, 2, (_v, _p, [acc, cmd]) => {
-        if (isTuple(cmd) && cmd.elements.length === 2 && isAtom(cmd.elements[0]) && cmd.elements[0].name === "cont") {
+        if (
+          isTuple(cmd) &&
+          cmd.elements.length === 2 &&
+          isAtom(cmd.elements[0]) &&
+          cmd.elements[0].name === "cont"
+        ) {
           const entry = cmd.elements[1];
           if (!isTuple(entry) || entry.elements.length !== 2) {
             throw new BeamError(atom("badarg"));
@@ -141,15 +150,23 @@ export const bif_Elixir_Collectable_into_1: BeamFn = (vm, _proc, [collectable]) 
 
   if (isBitstring(collectable)) {
     const id = "__collect_bin";
-    if (!vm.hasFunction("__beam_collectable__", id, 2)) {
-      vm.registerBif("__beam_collectable__", id, 2, (_v, _p, [acc, cmd]) => {
-        if (isTuple(cmd) && cmd.elements.length === 2 && isAtom(cmd.elements[0]) && cmd.elements[0].name === "cont") {
+    if (!vm.hasFunction("__beam_collectable__", id, 3)) {
+      vm.registerBif("__beam_collectable__", id, 3, (_v, _p, [acc, cmd, origCollectable]) => {
+        if (
+          isTuple(cmd) &&
+          cmd.elements.length === 2 &&
+          isAtom(cmd.elements[0]) &&
+          cmd.elements[0].name === "cont"
+        ) {
           const elem = cmd.elements[1];
           if (!isBitstring(elem)) throw new BeamError(atom("badarg"));
           return cons(elem, acc);
         }
         if (isAtom(cmd) && cmd.name === "done") {
-          const parts = [collectable, ...(listToArray(acc).toReversed() as BeamBinary[])];
+          const parts = [
+            origCollectable as BeamBinary,
+            ...(listToArray(acc).toReversed() as BeamBinary[])
+          ];
           let totalBits = 0;
           for (const p of parts) totalBits += bitSize(p);
           const out = new Uint8Array(Math.ceil(totalBits / 8));
@@ -172,7 +189,7 @@ export const bif_Elixir_Collectable_into_1: BeamFn = (vm, _proc, [collectable]) 
         return atom("ok");
       });
     }
-    return tuple(NIL, makeFun("__beam_collectable__", id, 2));
+    return tuple(NIL, makeFun("__beam_collectable__", id, 2, [collectable]));
   }
 
   throw new BeamError(atom("badarg"), "Collectable protocol not implemented for term");

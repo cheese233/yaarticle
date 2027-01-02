@@ -125,9 +125,10 @@ export const bif_erlang_trunc_1: BeamFn = (_vm, _p, [a]) => {
 export const bif_erlang_round_1: BeamFn = (_vm, _p, [a]) => {
   if (isInteger(a)) return a;
   if (isFloat(a)) {
-    // Erlang round/1 rounds half away from zero
     const v = a.value;
-    const r = v >= 0 ? Math.floor(v + 0.5) : Math.ceil(v - 0.5);
+    if (Number.isInteger(v)) return normalizeInt(BigInt(v));
+    const t = Math.trunc(v);
+    const r = Math.abs(v - t) >= 0.5 ? t + Math.sign(v) : t;
     return normalizeInt(BigInt(r));
   }
   throw new BeamError(atom("badarg"));

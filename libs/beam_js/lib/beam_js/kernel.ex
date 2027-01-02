@@ -34,7 +34,7 @@ defmodule BeamJS.Kernel do
   # ============================================================================
 
   defmacro def(call) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
 
     quote do
       Kernel.def(unquote(call))
@@ -42,7 +42,7 @@ defmodule BeamJS.Kernel do
   end
 
   defmacro def(call, expr) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
     expr = GuardRewriter.rewrite_ast(expr)
 
     quote do
@@ -51,7 +51,7 @@ defmodule BeamJS.Kernel do
   end
 
   defmacro defp(call) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
 
     quote do
       Kernel.defp(unquote(call))
@@ -59,7 +59,7 @@ defmodule BeamJS.Kernel do
   end
 
   defmacro defp(call, expr) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
     expr = GuardRewriter.rewrite_ast(expr)
 
     quote do
@@ -68,7 +68,7 @@ defmodule BeamJS.Kernel do
   end
 
   defmacro defmacro(call) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
 
     quote do
       Kernel.defmacro(unquote(call))
@@ -76,7 +76,7 @@ defmodule BeamJS.Kernel do
   end
 
   defmacro defmacro(call, expr) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
     expr = GuardRewriter.rewrite_ast(expr)
 
     quote do
@@ -85,7 +85,7 @@ defmodule BeamJS.Kernel do
   end
 
   defmacro defmacrop(call) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
 
     quote do
       Kernel.defmacrop(unquote(call))
@@ -93,7 +93,7 @@ defmodule BeamJS.Kernel do
   end
 
   defmacro defmacrop(call, expr) do
-    call = GuardRewriter.rewrite_ast(call)
+    call = GuardRewriter.rewrite_head(call)
     expr = GuardRewriter.rewrite_ast(expr)
 
     quote do
@@ -270,8 +270,8 @@ defmodule BeamJS.Kernel do
     Macro.escape(%Range{first: 0, last: -1, step: 1})
   end
 
-  defmacro first..last, do: Macros.expand_range(first, last)
-  defmacro first..last//step, do: Macros.expand_range_step(first, last, step)
+  defmacro first..last, do: Macros.expand_range(first, last, __CALLER__)
+  defmacro first..last//step, do: Macros.expand_range_step(first, last, step, __CALLER__)
   defmacro left in right, do: Macros.expand_in(left, right, __CALLER__)
 
   defmacro is_nil(term), do: Macros.expand_is_nil(term, __CALLER__)
@@ -282,7 +282,8 @@ defmodule BeamJS.Kernel do
   defmacro is_exception(term, name), do: Macros.expand_is_exception(term, name, __CALLER__)
 
   defmacro match?(pattern, expr) do
-    pattern = GuardRewriter.rewrite_ast(pattern)
+    pattern = GuardRewriter.rewrite_pattern(pattern)
+    expr = GuardRewriter.rewrite_ast(expr)
 
     quote do
       case unquote(expr) do

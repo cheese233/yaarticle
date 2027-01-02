@@ -50,69 +50,69 @@ function listAppend(a: BeamTerm, b: BeamTerm): BeamTerm {
 export const bif_maps_new_0: BeamFn = () => beamMap([]);
 
 export const bif_maps_size_1: BeamFn = (_vm, _p, [m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return m.entries.length;
 };
 
 export const bif_maps_get_2: BeamFn = (_vm, _p, [k, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   const v = mapGet(m, k);
-  if (v === undefined) throw new BeamError(tuple(atom("badkey"), k));
+  if (v === undefined) throw new BeamError(tuple(atom("badkey"), k, m));
   return v;
 };
 
 export const bif_maps_get_3: BeamFn = (_vm, _p, [k, m, def]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   const v = mapGet(m, k);
   return v === undefined ? def : v;
 };
 
 export const bif_maps_find_2: BeamFn = (_vm, _p, [k, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   const v = mapGet(m, k);
   return v === undefined ? atom("error") : tuple(atom("ok"), v);
 };
 
 export const bif_maps_is_key_2: BeamFn = (_vm, _p, [k, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return boolAtom(mapHasKey(m, k));
 };
 
 export const bif_maps_put_3: BeamFn = (_vm, _p, [k, v, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return mapPut(m, k, v);
 };
 
 export const bif_maps_update_3: BeamFn = (_vm, _p, [k, v, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
-  if (!mapHasKey(m, k)) throw new BeamError(tuple(atom("badkey"), k));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
+  if (!mapHasKey(m, k)) throw new BeamError(tuple(atom("badkey"), k, m));
   return mapPut(m, k, v);
 };
 
 export const bif_maps_remove_2: BeamFn = (_vm, _p, [k, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return mapRemove(m, k);
 };
 
 export const bif_maps_take_2: BeamFn = (_vm, _p, [k, m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   const v = mapGet(m, k);
   if (v === undefined) return atom("error");
   return tuple(v, mapRemove(m, k));
 };
 
 export const bif_maps_keys_1: BeamFn = (_vm, _p, [m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return list(...m.entries.map(([k]) => k));
 };
 
 export const bif_maps_values_1: BeamFn = (_vm, _p, [m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return list(...m.entries.map(([, v]) => v));
 };
 
 export const bif_maps_to_list_1: BeamFn = (_vm, _p, [m]) => {
-  if (!isMap(m)) throw new BeamError(atom("badmap"));
+  if (!isMap(m)) throw new BeamError(tuple(atom("badmap"), m));
   return list(...m.entries.map(([k, v]) => tuple(k, v)));
 };
 
@@ -128,7 +128,8 @@ export const bif_maps_from_list_1: BeamFn = (_vm, _p, [l]) => {
 };
 
 export const bif_maps_merge_2: BeamFn = (_vm, _p, [m1, m2]) => {
-  if (!isMap(m1) || !isMap(m2)) throw new BeamError(atom("badmap"));
+  if (!isMap(m1)) throw new BeamError(tuple(atom("badmap"), m1));
+  if (!isMap(m2)) throw new BeamError(tuple(atom("badmap"), m2));
   let acc: BeamMap = m1;
   for (const [k, v] of m2.entries) {
     acc = mapPut(acc, k, v);
@@ -264,54 +265,164 @@ export const bif_binary_part_3: BeamFn = (_vm, _p, [b, pos, len]) => {
   return binary(b.bytes.slice(start, end));
 };
 
-export const bif_binary_split_2: BeamFn = (_vm, _p, [subject, pattern]) => {
-  if (!isBinary(subject) || !isBinary(pattern)) {
-    throw new BeamError(atom("badarg"));
+function extractBytePatterns(patternTerm: BeamTerm): Uint8Array[] {
+  if (isBinary(patternTerm)) {
+    if (patternTerm.bytes.length === 0) throw new BeamError(atom("badarg"));
+    return [patternTerm.bytes];
   }
-  const s = binaryToString(subject);
-  const p = binaryToString(pattern);
-  const idx = s.indexOf(p);
-  if (idx < 0) return list(subject);
-  return list(
-    binaryFromString(s.slice(0, idx)),
-    binaryFromString(s.slice(idx + p.length))
-  );
+  if (isCons(patternTerm)) {
+    let items: BeamTerm[];
+    try {
+      items = listToArray(patternTerm);
+    } catch {
+      throw new BeamError(atom("badarg"));
+    }
+    if (items.length === 0) throw new BeamError(atom("badarg"));
+    return items.map((p) => {
+      if (!isBinary(p) || p.bytes.length === 0) throw new BeamError(atom("badarg"));
+      return p.bytes;
+    });
+  }
+  throw new BeamError(atom("badarg"));
+}
+
+function findNextByteMatch(
+  sub: Uint8Array,
+  from: number,
+  patterns: Uint8Array[]
+): { pos: number; len: number } | null {
+  let bestPos = -1;
+  let bestLen = 0;
+  for (const pat of patterns) {
+    const maxStart = sub.length - pat.length;
+    for (let i = from; i <= maxStart; i++) {
+      if (bestPos >= 0 && i > bestPos) break;
+      let matched = true;
+      for (let j = 0; j < pat.length; j++) {
+        if (sub[i + j] !== pat[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        if (bestPos < 0 || i < bestPos || (i === bestPos && pat.length > bestLen)) {
+          bestPos = i;
+          bestLen = pat.length;
+        }
+        break;
+      }
+    }
+  }
+  return bestPos >= 0 ? { pos: bestPos, len: bestLen } : null;
+}
+
+export const bif_binary_split_2: BeamFn = (vm, proc, [subject, pattern]) => {
+  return bif_binary_split_3(vm, proc, [subject, pattern, list()]);
 };
 
 export const bif_binary_split_3: BeamFn = (_vm, _p, [subject, pattern, opts]) => {
-  if (!isBinary(subject) || !isBinary(pattern)) {
+  if (!isBinary(subject)) throw new BeamError(atom("badarg"));
+  const patterns = extractBytePatterns(pattern);
+  let optList: BeamTerm[];
+  try {
+    optList = listToArray(opts);
+  } catch {
     throw new BeamError(atom("badarg"));
   }
-  const s = binaryToString(subject);
-  const p = binaryToString(pattern);
-  const optList = listToArray(opts);
-  const isGlobal = optList.some((o) => isAtom(o) && o.name === "global");
-  if (!isGlobal) {
-    return bif_binary_split_2(_vm, _p, [subject, pattern]);
+  let isGlobal = false;
+  let trim = false;
+  let trimAll = false;
+  for (const o of optList) {
+    if (isAtom(o)) {
+      if (o.name === "global") isGlobal = true;
+      else if (o.name === "trim") trim = true;
+      else if (o.name === "trim_all") trimAll = true;
+      else throw new BeamError(atom("badarg"));
+    } else {
+      throw new BeamError(atom("badarg"));
+    }
   }
-  return list(...s.split(p).map(binaryFromString));
+
+  const sub = subject.bytes;
+  const parts: Uint8Array[] = [];
+  let cursor = 0;
+  while (true) {
+    const found = findNextByteMatch(sub, cursor, patterns);
+    if (!found) {
+      parts.push(sub.slice(cursor));
+      break;
+    }
+    parts.push(sub.slice(cursor, found.pos));
+    cursor = found.pos + found.len;
+    if (!isGlobal) {
+      parts.push(sub.slice(cursor));
+      break;
+    }
+  }
+
+  let filtered = parts;
+  if (trimAll) {
+    filtered = parts.filter((p) => p.length > 0);
+  } else if (trim) {
+    let end = parts.length;
+    while (end > 0 && parts[end - 1].length === 0) end--;
+    filtered = parts.slice(0, end);
+  }
+  return list(...filtered.map((p) => binary(p)));
 };
 
-export const bif_binary_replace_3: BeamFn = (_vm, _p, [subject, pattern, replacement]) => {
-  if (!isBinary(subject) || !isBinary(pattern) || !isBinary(replacement)) {
-    throw new BeamError(atom("badarg"));
-  }
-  const s = binaryToString(subject);
-  const p = binaryToString(pattern);
-  const r = binaryToString(replacement);
-  return binaryFromString(s.replace(p, r));
+export const bif_binary_replace_3: BeamFn = (vm, proc, [subject, pattern, replacement]) => {
+  return bif_binary_replace_4(vm, proc, [subject, pattern, replacement, list()]);
 };
 
 export const bif_binary_replace_4: BeamFn = (_vm, _p, [subject, pattern, replacement, opts]) => {
-  if (!isBinary(subject) || !isBinary(pattern) || !isBinary(replacement)) {
+  if (!isBinary(subject) || !isBinary(replacement)) throw new BeamError(atom("badarg"));
+  const patterns = extractBytePatterns(pattern);
+  let optList: BeamTerm[];
+  try {
+    optList = listToArray(opts);
+  } catch {
     throw new BeamError(atom("badarg"));
   }
-  const s = binaryToString(subject);
-  const p = binaryToString(pattern);
-  const r = binaryToString(replacement);
-  const optList = listToArray(opts);
-  const isGlobal = optList.some((o) => isAtom(o) && o.name === "global");
-  return binaryFromString(isGlobal ? s.split(p).join(r) : s.replace(p, r));
+  let isGlobal = false;
+  for (const o of optList) {
+    if (isAtom(o) && o.name === "global") isGlobal = true;
+    else throw new BeamError(atom("badarg"));
+  }
+
+  const sub = subject.bytes;
+  const rep = replacement.bytes;
+  const chunks: Uint8Array[] = [];
+  let totalLen = 0;
+  let cursor = 0;
+
+  while (true) {
+    const found = findNextByteMatch(sub, cursor, patterns);
+    if (!found) {
+      const tail = sub.subarray(cursor);
+      chunks.push(tail);
+      totalLen += tail.length;
+      break;
+    }
+    const pre = sub.subarray(cursor, found.pos);
+    chunks.push(pre, rep);
+    totalLen += pre.length + rep.length;
+    cursor = found.pos + found.len;
+    if (!isGlobal) {
+      const tail = sub.subarray(cursor);
+      chunks.push(tail);
+      totalLen += tail.length;
+      break;
+    }
+  }
+
+  const out = new Uint8Array(totalLen);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return binary(out);
 };
 
 export const bif_binary_match_2: BeamFn = (_vm, _p, [subject, pattern]) => {

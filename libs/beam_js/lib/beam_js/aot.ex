@@ -306,61 +306,98 @@ defmodule BeamJS.AOT do
   end
 
   defp scan_insns_deps(insns, fn_index) do
-    Enum.reduce(insns, {[], []}, fn insn, {mfas, bifs} ->
-      {mfas, bifs} = scan_literal_deps(insn, fn_index, mfas, bifs)
+    {mfas, bifs} =
+      Enum.reduce(insns, {[], []}, fn insn, {mfas, bifs} ->
+        {mfas, bifs} = scan_literal_deps(insn, fn_index, mfas, bifs)
 
-      case insn do
-        {:call, _, mfa} ->
-          {[mfa | mfas], bifs}
+        case insn do
+          {:call, _, mfa} ->
+            {[mfa | mfas], bifs}
 
-        {:call_only, _, mfa} ->
-          {[mfa | mfas], bifs}
+          {:call_only, _, mfa} ->
+            {[mfa | mfas], bifs}
 
-        {:call_last, _, mfa, _} ->
-          {[mfa | mfas], bifs}
+          {:call_last, _, mfa, _} ->
+            {[mfa | mfas], bifs}
 
-        {:make_fun3, mfa, _, _, _, _} ->
-          {[mfa | mfas], bifs}
+          {:make_fun3, mfa, _, _, _, _} ->
+            {[mfa | mfas], bifs}
 
-        {:call_ext, _, {:extfunc, mod, fun, arity}} ->
-          add_ext_dep({mod, fun, arity}, mfas, bifs)
+          {:call_ext, _, {:extfunc, mod, fun, arity}} ->
+            add_ext_dep({mod, fun, arity}, mfas, bifs)
 
-        {:call_ext_only, _, {:extfunc, mod, fun, arity}} ->
-          add_ext_dep({mod, fun, arity}, mfas, bifs)
+          {:call_ext_only, _, {:extfunc, mod, fun, arity}} ->
+            add_ext_dep({mod, fun, arity}, mfas, bifs)
 
-        {:call_ext_last, _, {:extfunc, mod, fun, arity}, _} ->
-          add_ext_dep({mod, fun, arity}, mfas, bifs)
+          {:call_ext_last, _, {:extfunc, mod, fun, arity}, _} ->
+            add_ext_dep({mod, fun, arity}, mfas, bifs)
 
-        {:bif, name, _, args, _} when name not in @inline_float_bifs ->
-          {mfas, [{:erlang, name, length(args)} | bifs]}
+          {:bif, name, _, args, _} when name not in @inline_float_bifs ->
+            {mfas, [{:erlang, name, length(args)} | bifs]}
 
-        {:gc_bif, name, _, _, args, _} when name not in @inline_float_bifs ->
-          {mfas, [{:erlang, name, length(args)} | bifs]}
+          {:gc_bif, name, _, _, args, _} when name not in @inline_float_bifs ->
+            {mfas, [{:erlang, name, length(args)} | bifs]}
 
-        :send ->
-          {mfas, [{:erlang, :send, 2} | bifs]}
+          :send ->
+            {mfas, [{:erlang, :send, 2} | bifs]}
 
-        _ ->
-          {mfas, bifs}
+          _ ->
+            {mfas, bifs}
+        end
+      end)
+
+    # If a function references module atom `Kernel` dynamically (e.g. `apply(Kernel, :div, ...)`
+    # or `function_exported?(Kernel, :+, 2)`), retain matching referenced `BeamJS.Kernel` exports.
+    atoms = collect_insn_atoms(insns, MapSet.new())
+
+    mfas =
+      if MapSet.member?(atoms, Kernel) do
+        extra =
+          for {{BeamJS.Kernel, f, a}, _} <- fn_index,
+              MapSet.member?(atoms, f) do
+            {BeamJS.Kernel, f, a}
+          end
+
+        extra ++ mfas
+      else
+        mfas
       end
-    end)
+
+    {mfas, bifs}
   end
+
+  defp collect_insn_atoms({:atom, a}, acc) when is_atom(a), do: MapSet.put(acc, a)
+  defp collect_insn_atoms({:literal, a}, acc) when is_atom(a), do: MapSet.put(acc, a)
+
+  defp collect_insn_atoms(t, acc) when is_tuple(t) do
+    t |> Tuple.to_list() |> Enum.reduce(acc, &collect_insn_atoms/2)
+  end
+
+  defp collect_insn_atoms([h | t], acc) do
+    acc = collect_insn_atoms(h, acc)
+    collect_insn_atoms(t, acc)
+  end
+
+  defp collect_insn_atoms(_, acc), do: acc
 
   # Scan literals for captured external functions (&Mod.fun/arity) and struct/exception module atoms
   defp scan_literal_deps({:literal, fun}, _fn_index, mfas, bifs) when is_function(fun) do
     info = Function.info(fun)
 
     if info[:type] == :external do
-      add_ext_dep({info[:module], info[:name], info[:arity]}, mfas, bifs)
+      target_mod = if info[:module] == Kernel, do: BeamJS.Kernel, else: info[:module]
+      add_ext_dep({target_mod, info[:name], info[:arity]}, mfas, bifs)
     else
       {mfas, bifs}
     end
   end
 
   defp scan_literal_deps({:atom, mod}, fn_index, mfas, bifs) when is_atom(mod) do
+    target_mod = if mod == Kernel, do: BeamJS.Kernel, else: mod
+
     # Keep __struct__/0,1 and exception/1 on user modules referenced by atom
     extra =
-      [{mod, :__struct__, 0}, {mod, :__struct__, 1}, {mod, :exception, 1}, {mod, :message, 1}]
+      [{target_mod, :__struct__, 0}, {target_mod, :__struct__, 1}, {target_mod, :exception, 1}, {target_mod, :message, 1}]
       |> Enum.filter(&Map.has_key?(fn_index, &1))
 
     {extra ++ mfas, bifs}
@@ -378,6 +415,10 @@ defmodule BeamJS.AOT do
   end
 
   defp scan_literal_deps(_, _fn_index, mfas, bifs), do: {mfas, bifs}
+
+  defp add_ext_dep({Kernel, fun, arity}, mfas, bifs) do
+    {[{BeamJS.Kernel, fun, arity} | mfas], bifs}
+  end
 
   defp add_ext_dep({mod, _fun, _arity} = mfa, mfas, bifs) do
     if MapSet.member?(@bif_modules, mod) do
@@ -497,6 +538,7 @@ defmodule BeamJS.AOT do
           E.if_stmt(
             E.binary(">", E.member(E.id("_cs"), "length"), E.lit(0)),
             [
+              E.expr_stmt(E.assign(E.id("_caught"), E.lit(true))),
               E.expr_stmt(E.assign(E.id("pc"), E.call(E.member(E.id("_cs"), "pop"), []))),
               E.expr_stmt(
                 E.assign(
@@ -554,7 +596,14 @@ defmodule BeamJS.AOT do
         E.var_decl("const", "fr", E.array([])),
         E.var_decl("let", "pc", E.lit(entry_label))
       ] ++
-        if(has_try, do: [E.var_decl("const", "_cs", E.array([]))], else: []) ++
+        if(
+          has_try,
+          do: [
+            E.var_decl("const", "_cs", E.array([])),
+            E.var_decl("let", "_caught", E.lit(false))
+          ],
+          else: []
+        ) ++
         [E.while_stmt(E.lit(true), loop_body)]
 
     fn_expr = E.arrow_fn([E.id("vm"), E.id("proc"), E.id("args")], fn_stmts, true)
@@ -806,25 +855,43 @@ defmodule BeamJS.AOT do
 
   defp emit_insn({:apply, arity}, _, _, _) do
     [
-      E.expr_stmt(
-        E.assign(
-          x_reg(0),
-          E.await_expr(
-            E.call(E.member(E.id("vm"), "call"), [
-              E.id("proc"),
-              E.member(x_reg(arity), "name"),
-              E.member(x_reg(arity + 1), "name"),
-              E.lit(arity),
-              emit_x_args(arity)
-            ])
+      E.block([
+        E.if_stmt(
+          E.logical(
+            "||",
+            E.unary("!", rt_call("isAtom", [x_reg(arity)])),
+            E.unary("!", rt_call("isAtom", [x_reg(arity + 1)]))
+          ),
+          [E.throw_stmt(E.new_expr(rt_id("BeamError"), [rt_call("atom", [E.lit("badarg")])]))]
+        ),
+        E.expr_stmt(
+          E.assign(
+            x_reg(0),
+            E.await_expr(
+              E.call(E.member(E.id("vm"), "call"), [
+                E.id("proc"),
+                E.member(x_reg(arity), "name"),
+                E.member(x_reg(arity + 1), "name"),
+                E.lit(arity),
+                emit_x_args(arity)
+              ])
+            )
           )
         )
-      )
+      ])
     ]
   end
 
   defp emit_insn({:apply_last, arity, _dealloc}, _, _, _) do
     [
+      E.if_stmt(
+        E.logical(
+          "||",
+          E.unary("!", rt_call("isAtom", [x_reg(arity)])),
+          E.unary("!", rt_call("isAtom", [x_reg(arity + 1)]))
+        ),
+        [E.throw_stmt(E.new_expr(rt_id("BeamError"), [rt_call("atom", [E.lit("badarg")])]))]
+      ),
       E.return_stmt(
         rt_call("tailCall", [
           E.member(x_reg(arity), "name"),
@@ -1187,12 +1254,17 @@ defmodule BeamJS.AOT do
       pairs
       |> Enum.chunk_every(2)
       |> Enum.flat_map(fn [k, v] ->
+        kv = emit_val(k)
+
         [
           E.if_stmt(
-            E.unary("!", rt_call("mapHasKey", [E.id("_pm"), emit_val(k)])),
-            fail_or_throw(fail, "badkey")
+            E.unary("!", rt_call("mapHasKey", [E.id("_pm"), kv])),
+            fail_or_throw_term(
+              fail,
+              rt_call("tuple", [rt_call("atom", [E.lit("badkey")]), kv, E.id("_pm")])
+            )
           ),
-          E.expr_stmt(E.assign(E.id("_pm"), rt_call("mapPut", [E.id("_pm"), emit_val(k), emit_val(v)])))
+          E.expr_stmt(E.assign(E.id("_pm"), rt_call("mapPut", [E.id("_pm"), kv, emit_val(v)])))
         ]
       end)
 
@@ -1200,7 +1272,13 @@ defmodule BeamJS.AOT do
       E.block(
         [
           E.var_decl("let", "_pm", emit_val(src)),
-          E.if_stmt(E.unary("!", rt_call("isMap", [E.id("_pm")])), fail_or_throw(fail, "badmap"))
+          E.if_stmt(
+            E.unary("!", rt_call("isMap", [E.id("_pm")])),
+            fail_or_throw_term(
+              fail,
+              rt_call("tuple", [rt_call("atom", [E.lit("badmap")]), E.id("_pm")])
+            )
+          )
         ] ++
           updates ++
           [E.expr_stmt(E.assign(emit_dst(dst), E.id("_pm")))]
@@ -1263,9 +1341,28 @@ defmodule BeamJS.AOT do
         E.binary("===", E.member(E.id("_t"), "name"), E.lit("infinity"))
       )
 
+    is_valid_int =
+      E.logical(
+        "&&",
+        rt_call("isInteger", [E.id("_t")]),
+        E.logical(
+          "&&",
+          E.binary(">=", E.call(E.id("Number"), [E.id("_t")]), E.lit(0)),
+          E.binary("<=", E.call(E.id("Number"), [E.id("_t")]), E.lit(4_294_967_295))
+        )
+      )
+
     [
       E.block([
         E.var_decl("const", "_t", emit_val(timeout_src)),
+        E.if_stmt(
+          E.unary("!", E.logical("||", is_inf, is_valid_int)),
+          [
+            E.throw_stmt(
+              E.new_expr(rt_id("BeamError"), [rt_call("atom", [E.lit("timeout_value")])])
+            )
+          ]
+        ),
         E.var_decl(
           "const",
           "_ms",
@@ -1346,7 +1443,9 @@ defmodule BeamJS.AOT do
     [E.expr_stmt(E.call(E.member(E.id("_cs"), "pop"), []))]
   end
 
-  defp emit_insn({:try_case, _reg}, _, _, _), do: []
+  defp emit_insn({:try_case, _reg}, _, _, _) do
+    [E.expr_stmt(E.assign(E.id("_caught"), E.lit(false)))]
+  end
 
   defp emit_insn({:try_case_end, val}, _, _, _) do
     v = emit_val(val)
@@ -1370,23 +1469,38 @@ defmodule BeamJS.AOT do
 
   defp emit_insn({:catch_end, _reg}, _, _, _) do
     [
-      E.expr_stmt(E.call(E.member(E.id("_cs"), "pop"), [])),
       E.if_stmt(
-        E.binary("instanceof", x_reg(2), rt_id("BeamError")),
+        E.id("_caught"),
         [
+          E.expr_stmt(E.assign(E.id("_caught"), E.lit(false))),
           E.if_stmt(
             E.binary("===", E.member(x_reg(0), "name"), E.lit("throw")),
             [E.expr_stmt(E.assign(x_reg(0), x_reg(1)))],
-            [
-              E.expr_stmt(
-                E.assign(
-                  x_reg(0),
-                  rt_call("tuple", [rt_call("atom", [E.lit("EXIT")]), x_reg(1)])
+            E.if_stmt(
+              E.binary("===", E.member(x_reg(0), "name"), E.lit("exit")),
+              [
+                E.expr_stmt(
+                  E.assign(
+                    x_reg(0),
+                    rt_call("tuple", [rt_call("atom", [E.lit("EXIT")]), x_reg(1)])
+                  )
                 )
-              )
-            ]
+              ],
+              [
+                E.expr_stmt(
+                  E.assign(
+                    x_reg(0),
+                    rt_call("tuple", [
+                      rt_call("atom", [E.lit("EXIT")]),
+                      rt_call("tuple", [x_reg(1), rt_id("NIL")])
+                    ])
+                  )
+                )
+              ]
+            )
           )
-        ]
+        ],
+        [E.expr_stmt(E.call(E.member(E.id("_cs"), "pop"), []))]
       )
     ]
   end
@@ -1593,9 +1707,9 @@ defmodule BeamJS.AOT do
     E.binary("===", rem_bits, E.lit(bits))
   end
 
-  defp emit_test_cond(:bs_match_string, [ctx_reg, _bits, {:string, str}]) do
+  defp emit_test_cond(:bs_match_string, [ctx_reg, bits, {:string, str}]) do
     bytes = binary_to_byte_list(str)
-    rt_call("bsMatchBytes", [emit_val(ctx_reg), E.array(Enum.map(bytes, &E.lit/1))])
+    rt_call("bsMatchBytes", [emit_val(ctx_reg), E.array(Enum.map(bytes, &E.lit/1)), E.lit(bits)])
   end
 
   defp emit_test_cond(:bs_skip_utf8, [ctx_reg, _live, _flags]) do
@@ -1849,11 +1963,11 @@ defmodule BeamJS.AOT do
     raise "Unsupported bs_create_bin segment: #{inspect(other)}"
   end
 
-  defp fail_or_throw(0, reason) do
-    [E.throw_stmt(E.new_expr(rt_id("BeamError"), [rt_call("atom", [E.lit(reason)])]))]
+  defp fail_or_throw_term(0, reason_expr) do
+    [E.throw_stmt(E.new_expr(rt_id("BeamError"), [reason_expr]))]
   end
 
-  defp fail_or_throw(fail, _reason), do: jump_to(fail)
+  defp fail_or_throw_term(fail, _reason_expr), do: jump_to(fail)
 
   defp emit_x_args(0), do: E.array([])
   defp emit_x_args(arity), do: E.array(Enum.map(0..(arity - 1), &x_reg/1))
